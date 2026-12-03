@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nestjs",
+  "buildCommand": "pnpm --filter '@captia/api^...' run build && pnpm --filter @captia/api run typecheck && pnpm --filter @captia/api run build"
+}

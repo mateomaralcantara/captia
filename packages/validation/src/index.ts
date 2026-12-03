@@ -118,6 +118,7 @@ export const AddMemberSchema = z.object({
   invite: z.boolean().default(false),
 });
 export type AddMemberInput = z.input<typeof AddMemberSchema>;
+export type AddMemberOutput = z.output<typeof AddMemberSchema>;
 
 export const UpdateMemberSchema = z
   .object({

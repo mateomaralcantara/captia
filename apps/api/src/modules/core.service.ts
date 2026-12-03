@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type {
+  AddMemberOutput,
   AuditEvent,
   DashboardSummary,
   Me,
@@ -211,7 +212,7 @@ export class CoreService {
   async addMember(
     auth: AuthContext,
     organizationId: string,
-    input: { email: string; roleKey: string; invite: boolean },
+    input: AddMemberOutput,
   ): Promise<Member> {
     const add = () =>
       this.db.asUser(auth, async (db) => {
