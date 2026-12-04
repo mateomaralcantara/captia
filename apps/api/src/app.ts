@@ -2,7 +2,9 @@ import "reflect-metadata";
 import { Module, type DynamicModule, type INestApplication } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
-import { APP_CONFIG, type AppConfig } from "./config.js";
+import type { Application } from "express";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { APP_CONFIG, loadConfig, type AppConfig } from "./config.js";
 import { AuthGuard } from "./auth/auth.guard.js";
 import { JwtVerifier } from "./auth/jwt-verifier.js";
 import { ProblemFilter, RateLimitGuard, securityHeaders } from "./common/http.js";
@@ -50,4 +52,22 @@ export async function createApp(config: AppConfig, options: { logger?: boolean }
   });
   app.enableShutdownHooks();
   return app;
+}
+
+let serverlessApp: Promise<Application> | undefined;
+
+async function initServerlessApp(): Promise<Application> {
+  const app = await createApp(loadConfig());
+  await app.init();
+  return app.getHttpAdapter().getInstance();
+}
+
+// The Vercel NestJS builder selects this file because it imports @nestjs/core.
+export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  serverlessApp ??= initServerlessApp().catch((error: unknown) => {
+    serverlessApp = undefined;
+    throw error;
+  });
+  const express = await serverlessApp;
+  express(req, res);
 }
