@@ -1,5 +1,5 @@
-// Isolated HTTPS fixture for the browser-to-loopback Cloud contract. Devices are simulated.
-/* global document, videos, rec, recorded */
+// Cinema Recorder Local (--local) or the isolated Cloud HTTPS fixture. Devices are simulated.
+/* global document, videos, videoSource, rec, recorded */
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
@@ -15,7 +15,9 @@ const {chromium} = await import(process.env.CAPTIA_TEST_PLAYWRIGHT
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'captia-wab-cloud-'));
-const env = {...process.env, WAB_OPERATOR_PORT: '18968', WAB_LAN_PORT: '18967'};
+const useLocal = process.argv.includes('--local');
+const python = process.env.WAB_TEST_PYTHON || 'python';
+const env = {...process.env, CAPTIA_PORT: '18969', WAB_OPERATOR_PORT: '18968', WAB_LAN_PORT: '18967'};
 if (!env.PYTHONPATH && env.LOCALAPPDATA) env.PYTHONPATH = join(env.LOCALAPPDATA, 'CAPTIA/WAB/venv/Lib/site-packages');
 const cloud = 'https://127.0.0.1:18969';
 const operator = 'http://127.0.0.1:18968';
@@ -38,31 +40,45 @@ with wab.WabHTTPServer(('127.0.0.1', wab.OPERATOR_PORT), wab.handler(state, Fals
     mobile.serve_forever()
 `;
 
-let child, web, browser;
+let child, web, local, browser;
 try {
-    child = spawn(process.env.WAB_TEST_PYTHON || 'python', ['-B', '-c', fixture, work, cloud, code], {cwd: here, env, windowsHide: true});
+    child = spawn(python, ['-B', '-c', fixture, work, cloud, code], {cwd: here, env, windowsHide: true});
     child.stderr.pipe(process.stderr);
     await Promise.race([
         once(child.stdout, 'data'),
         once(child, 'exit').then(([status]) => { throw Error(`WAB salió con código ${status}`); }),
     ]);
-    const source = await readFile(join(here, '..', 'recorder-pro.html'), 'utf8');
-    const html = source.replace(/<body[^>]*>/i, tag => tag + '<div id="captia-cloud-context"></div>')
-        .replace('http://127.0.0.1:8768/', `${operator}/`);
-    const scripts = new Set(['cinema-mixer.js', 'rtc.js', 'jsQR.js', 'qr-control.js', 'cinema-wab.js']);
-    web = createServer({key: await readFile(join(work, 'server-key.pem')), cert: await readFile(join(work, 'server.pem'))}, async (req, res) => {
-        if (req.url === '/') return res.writeHead(200, {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ${operator}; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'`,
-            'Permissions-Policy': 'camera=(self), microphone=(self)',
-        }).end(html);
-        if (req.url === '/api/state') return res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({health: {}}));
-        const asset = req.url?.match(/^\/wab-assets\/([a-zA-Z.-]+)$/)?.[1];
-        if (scripts.has(asset)) return res.writeHead(200, {'Content-Type': 'text/javascript; charset=utf-8'}).end(await readFile(join(here, asset)));
-        res.writeHead(404).end();
-    });
-    web.listen(18969, '127.0.0.1');
-    await once(web, 'listening');
+    const recorder = useLocal ? 'http://127.0.0.1:18969/recorder-pro' : cloud;
+    if (useLocal) {
+        local = spawn(python, ['-B', 'server.py'], {
+            cwd: join(here, '..'), env: {...env, CAPTIA_DATA: join(work, 'captia')}, windowsHide: true,
+        });
+        local.stderr.pipe(process.stderr);
+        let ready = false;
+        for (let attempt = 0; attempt < 40 && !ready; attempt++) {
+            ready = await fetch(recorder).then(response => response.ok).catch(() => false);
+            if (!ready) await delay(250);
+        }
+        assert.ok(ready, 'Cinema Recorder Local debe iniciar');
+    } else {
+        const source = await readFile(join(here, '..', 'recorder-pro.html'), 'utf8');
+        const html = source.replace(/<body[^>]*>/i, tag => tag + '<div id="captia-cloud-context"></div>')
+            .replace('http://127.0.0.1:8768/', `${operator}/`);
+        const scripts = new Set(['cinema-mixer.js', 'rtc.js', 'jsQR.js', 'qr-control.js', 'cinema-wab.js']);
+        web = createServer({key: await readFile(join(work, 'server-key.pem')), cert: await readFile(join(work, 'server.pem'))}, async (req, res) => {
+            if (req.url === '/') return res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Content-Security-Policy': `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ${operator}; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'`,
+                'Permissions-Policy': 'camera=(self), microphone=(self)',
+            }).end(html);
+            if (req.url === '/api/state') return res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({health: {}}));
+            const asset = req.url?.match(/^\/wab-assets\/([a-zA-Z.-]+)$/)?.[1];
+            if (scripts.has(asset)) return res.writeHead(200, {'Content-Type': 'text/javascript; charset=utf-8'}).end(await readFile(join(here, asset)));
+            res.writeHead(404).end();
+        });
+        web.listen(18969, '127.0.0.1');
+        await once(web, 'listening');
+    }
     const wave = join(work, 'test-tone.wav');
     const tone = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
         '-t', '2', '-c:a', 'pcm_s16le', wave], {encoding: 'utf8', windowsHide: true});
@@ -72,21 +88,51 @@ try {
     const context = await browser.newContext({ignoreHTTPSErrors: true, acceptDownloads: true});
     const page = await context.newPage();
     page.on('pageerror', error => console.error(error.message));
-    await page.goto(cloud);
-    const enableWab = async value => {
-        await page.getByLabel('Código local de Cinema Recorder').fill(value);
-        await page.getByRole('button', {name: 'Conectar con WAB local'}).click();
-    };
-    await enableWab('incorrecto');
-    await page.getByText(/Código local de Cinema Recorder incorrecto o vencido/).first().waitFor();
-    await enableWab(code);
-    await page.getByText('WAB local autorizado.').waitFor();
+    await page.goto(recorder);
+    if (!useLocal) {
+        const enableWab = async value => {
+            await page.getByLabel('Código local de Cinema Recorder').fill(value);
+            await page.getByRole('button', {name: 'Conectar con WAB local'}).click();
+        };
+        await enableWab('incorrecto');
+        await page.getByText(/Código local de Cinema Recorder incorrecto o vencido/).first().waitFor();
+        await enableWab(code);
+        await page.getByText('WAB local autorizado.').waitFor();
+    }
+    for (const mode of ['video', 'audio', 'audiovisual']) {
+        await page.locator('[data-wab-mode=' + mode + ']:visible:enabled').waitFor();
+    }
     await page.getByRole('button', {name: 'Detectar dispositivos'}).click();
     await page.waitForFunction(() => document.querySelector('#cam1select').options.length > 1 && document.querySelector('#micselect').options.length > 1);
     await page.locator('#devices:enabled').waitFor();
     await page.getByRole('button', {name: 'Activar cámara 1'}).click();
     try { await page.waitForFunction(() => videos.cam1?.readyState >= 2, undefined, {timeout: 12000}); }
     catch (error) { throw new Error(await page.locator('#status').textContent(), {cause: error}); }
+
+    const links = new Set();
+    async function readQr(card, mode) {
+        const image = card.locator('img[data-ui=qr]');
+        await image.waitFor();
+        const link = await image.evaluate(async image => {
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 720;
+            const context = canvas.getContext('2d');
+            context.fillStyle = '#fff';
+            context.fillRect(0, 0, 720, 720);
+            context.drawImage(image, 0, 0, 720, 720);
+            const pixels = context.getImageData(0, 0, 720, 720);
+            return window.jsQR(pixels.data, pixels.width, pixels.height)?.data;
+        });
+        assert.ok(link, 'El QR visible debe poder decodificarse');
+        const url = new URL(link);
+        assert.equal(url.protocol, 'https:');
+        assert.equal(url.searchParams.get('mode') || 'audio', mode);
+        assert.match(url.hash, /^#[a-f0-9]{32}\.[a-f0-9]{64}$/);
+        assert.ok(!link.includes(code) && !links.has(link));
+        links.add(link);
+        return link;
+    }
 
     const phones = [];
     for (let index = 0; index < 2; index++) {
@@ -111,6 +157,7 @@ try {
         });
         const phone = await (await browser.newContext({ignoreHTTPSErrors: true})).newPage();
         phones.push(phone);
+        assert.equal(await readQr(card, 'audio'), link);
         await phone.goto(link);
         await phone.locator('#start:enabled').waitFor();
         await card.locator('[data-ui=start]:enabled').click();
@@ -160,11 +207,17 @@ try {
             delete navigator.clipboard.writeText;
             return url;
         });
-        const url = new URL(link);
-        assert.equal(url.protocol, 'https:');
-        assert.equal(url.searchParams.get('mode'), mode);
-        assert.match(url.hash, /^#[a-f0-9]{32}\.[a-f0-9]{64}$/);
+        assert.equal(await readQr(card, mode), link);
         const context = await browser.newContext({ignoreHTTPSErrors: true});
+        await context.addInitScript(() => {
+            window.wabTestPeers = [];
+            window.RTCPeerConnection = class extends window.RTCPeerConnection {
+                constructor(...args) {
+                    super(...args);
+                    window.wabTestPeers.push(this);
+                }
+            };
+        });
         const phone = await context.newPage();
         await phone.goto(link);
         await phone.locator('#start:enabled').waitFor();
@@ -180,6 +233,12 @@ try {
     const combined = await pairMode('audiovisual');
     const tracks = combined.card.locator('[data-ui=tracks]');
     await combined.card.getByText('Audio: activa · Video: activa', {exact: true}).waitFor();
+    for (const [phone, kinds] of [[camera.phone, ['video']], [combined.phone, ['audio', 'video']]]) {
+        const activePeers = await phone.evaluate(() => window.wabTestPeers
+            .filter(peer => peer.connectionState === 'connected')
+            .map(peer => peer.getSenders().map(sender => sender.track?.kind).sort()));
+        assert.deepEqual(activePeers, [kinds]);
+    }
     await combined.phone.locator('#toggleAudio').click();
     await combined.card.getByText('Audio: desactivada · Video: activa', {exact: true}).waitFor();
     await combined.phone.locator('#toggleVideo').click();
@@ -212,13 +271,16 @@ try {
     assert.deepEqual(outputs.map(stream => stream.codec_type).sort(), ['audio', 'video']);
     assert.ok(Math.abs(Number(outputs[0].start_time) - Number(outputs[1].start_time)) < .25);
     assert.match(await tracks.textContent(), /Audio: activa.*Video: activa/);
-    console.log('HTTPS simulado: autorización, QR JPG/PNG/SVG, cámara, 2 flujos WebRTC, programa mixto y 2 archivos ISO.');
+    console.log((useLocal ? 'Local' : 'Cloud HTTPS') +
+        ' (simulado): QR decodificados, cuatro clientes, pistas, reconexión, grabación e ISO.');
 } finally {
     await browser?.close();
     web?.close();
-    if (child && child.exitCode === null && child.signalCode === null) {
-        child.kill();
-        await once(child, 'exit');
-    }
+    await Promise.all([child, local].map(async process => {
+        if (!process || process.exitCode !== null || process.signalCode !== null) return;
+        const exited = once(process, 'exit');
+        process.kill();
+        await exited;
+    }));
     await rm(work, {recursive: true, force: true});
 }
