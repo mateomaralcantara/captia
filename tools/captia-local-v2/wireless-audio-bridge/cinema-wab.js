@@ -19,6 +19,7 @@
     if (cloudContext?.dataset.mfaBlocked === 'true' || cloudContext?.dataset.org === '') {
         $('wabStatus').textContent = 'Selecciona una organización y completa la autenticación requerida.';
         $('wabStart').disabled = true;
+        $('wabRetry').onclick = () => location.reload();
         return;
     }
     const owner = crypto.randomUUID();

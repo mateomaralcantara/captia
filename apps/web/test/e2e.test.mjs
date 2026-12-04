@@ -305,6 +305,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(response.headers()["x-frame-options"], "DENY");
       await page.getByText("Selecciona una organización y completa la autenticación requerida.").waitFor();
       assert.equal(await page.getByLabel("Código local de Cinema Recorder").isVisible(), false);
+      assert.equal(await page.locator("#wabStart").isDisabled(), true);
       await page.evaluate(() => {
         const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         const cameras = ["Integrada", "USB", "OBS Virtual Camera", "Capturadora"];
