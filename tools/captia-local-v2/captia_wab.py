@@ -23,12 +23,11 @@ def operator_ready(port, starting=False):
         response = connection.getresponse()
         if response.status == 200:
             health = json.loads(response.read(4096))
-            if isinstance(health, dict) and (
-                health.get('service') == 'CAPTIA WAB' and health.get('version') == 4
-                or health.get('version') == 4 and set(health.get('modes', ())) == {'audio', 'video', 'audiovisual'}
-                or health.get('version') == 3 and 'host' in health and 'slots' in health
-            ):
+            if (isinstance(health, dict) and health.get('service') == 'CAPTIA WAB'
+                    and health.get('version') == 4):
                 return True
+            if isinstance(health, dict) and health.get('version') == 3 and 'host' in health:
+                raise ValueError('El puerto pertenece a WAB 3. Detén esa instancia e inicia WAB 4.0.')
     except OSError:
         if starting:
             return False

@@ -40,7 +40,7 @@ def reuse_operator(host, cloud_origins):
             connection.close()
         if isinstance(health, dict) and health.get('service') == SERVICE:
             if (health.get('version'), health.get('host'), health.get('port')) == (VERSION, host, LAN_PORT) and (
-                not cloud_origins or set(cloud_origins) == set(health.get('cloud_origins', ()))
+                set(cloud_origins).issubset(health.get('cloud_origins', ()))
             ):
                 print(f'{SERVICE} 4.0 ya está activo en 127.0.0.1:{OPERATOR_PORT}. Usa la consola de esa instancia.', flush=True)
                 return

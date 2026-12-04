@@ -5,9 +5,14 @@ async function checkService() {
     try {
         const response = await fetch('/health', {cache: 'no-store', signal: AbortSignal.timeout(3500)});
         if (!response.ok) throw Error('HTTP ' + response.status);
-        const {version, host, port, slots} = await response.json();
-        status.textContent = `Señalización WAB ${version} disponible · HTTPS https://${host}:${port}/ · ${slots} espacios configurables`;
+        const {release, version, host, port, slots, cloud_origins: origins} = await response.json();
+        status.textContent = `Señalización WAB ${release || version} disponible · HTTPS https://${host}:${port}/ · ${slots} espacios configurables`;
+        document.getElementById('wabOrigins').textContent = origins?.length
+            ? 'Orígenes Cloud autorizados: ' + origins.join(', ')
+            : 'WAB arrancó sin orígenes Cloud. Reinicia con -CloudOrigin y el origen HTTPS de Cinema Recorder.';
+        document.getElementById('wabOrigins').hidden = false;
     } catch (error) {
+        document.getElementById('wabOrigins').hidden = true;
         status.textContent = 'Servicio WAB inaccesible. ' + error.message;
     }
 }

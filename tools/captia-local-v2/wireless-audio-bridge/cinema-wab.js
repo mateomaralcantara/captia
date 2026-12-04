@@ -62,17 +62,23 @@
     let operatorToken = cloud ? operatorSession() : null;
     let boot, online = false, closed = false, slots = 0, lastPoll = 0;
     const api = (path, data = {}) => wabPost(base, path, {owner, ...data}, operatorToken, cloud ? 'loopback' : undefined);
-    const diagnostic = message => { $('wabDiagnostic').textContent = message; };
+    const diagnostic = (message, failed = false) => {
+        const detail = $('wabDiagnostic');
+        detail.textContent = message;
+        if (failed) detail.closest('details').open = true;
+    };
     const validQr = card => card.item.lifecycle === 'valid' && performance.now() < card.deadline;
     qrCenter?.setRecognizer(value => [...cards.values()].some(card => validQr(card) && card.item.url === value));
 
     startService.onclick = async () => {
         if (cloud) {
             const field = $('wabCloudCode');
-            if (!field.value.trim()) { $('wabStartStatus').textContent = 'Introduce el código de la consola WAB local.'; return; }
-            cloudCode = field.value.trim();
-            operatorToken = null;
-            operatorSession(null);
+            if (!operatorToken && field.value.trim()) cloudCode = field.value.trim();
+            if (!operatorToken && !cloudCode) {
+                $('wabStartStatus').textContent = 'Introduce el código de la consola WAB local.';
+                field.focus();
+                return;
+            }
             field.value = '';
             $('wabStartStatus').textContent = 'Conectando con WAB en esta computadora…';
             if (recovering) wake?.();
@@ -561,8 +567,8 @@
                     return prefix + ' · Chrome bloqueó el acceso local. Permítelo en la configuración del sitio y pulsa Reintentar.';
                 }
             }
-            return prefix + ' · El navegador no recibió una respuesta accesible. Comprueba /health desde esta computadora, '
-                + 'el permiso de red local y que la consola autoriza exactamente ' + location.origin
+            return prefix + ' · El navegador no pudo leer la respuesta. Abre «Diagnóstico del servicio» para comprobar '
+                + 'si WAB está activo y autoriza exactamente ' + location.origin
                 + '. Chrome muestra si falló CORS o la conexión en DevTools → Red.';
         }
         return prefix + ' · ' + error.message;
@@ -580,9 +586,11 @@
                         cache: 'no-store', signal: AbortSignal.timeout(cloud ? 15000 : 3500),
                         redirect: 'error', ...(cloud ? {targetAddressSpace: 'loopback'} : {}),
                     });
-                    if (!health.ok) throw Error('/health: HTTP ' + health.status);
+                    if (!health.ok) throw Error('HTTP ' + health.status);
                     const capabilities = await health.json();
-                    if (capabilities.service && capabilities.service !== 'CAPTIA WAB') throw Error('El puerto pertenece a otro servicio.');
+                    if (capabilities.service !== 'CAPTIA WAB' || capabilities.version !== 4) {
+                        throw Error('El puerto no responde como CAPTIA WAB 4.0. Identifica el proceso y arranca WAB 4.0.');
+                    }
                     if (cloud && Array.isArray(capabilities.cloud_origins) && !capabilities.cloud_origins.includes(location.origin)) {
                         throw Error('Reinicia WAB con -CloudOrigin ' + location.origin);
                     }
@@ -590,7 +598,14 @@
                 }
                 if (!operatorToken) {
                     stage = '/bootstrap';
-                    operatorToken = (await api('/bootstrap', cloud ? {code: cloudCode} : {})).token;
+                    const submittedCode = cloudCode;
+                    try {
+                        operatorToken = (await api('/bootstrap', cloud ? {code: submittedCode} : {})).token;
+                    } catch (error) {
+                        if (error.status !== 403 || submittedCode === cloudCode) throw error;
+                        // A corrected code was entered while the previous attempt was in flight.
+                        continue;
+                    }
                     if (!operatorToken) throw Error('WAB no entregó una credencial de operador');
                     if (cloud) {
                         operatorSession(operatorToken);
@@ -639,11 +654,12 @@
                 const full = list.items.filter(item => item.lifecycle === 'valid').length >= slots;
                 for (const [mode, {button}] of groups) {
                     button.disabled = adding || full || !supportedModes.includes(mode);
-                    button.title = supportedModes.includes(mode) ? '' : 'Actualiza el servicio local a WAB 4.';
+                    button.title = full ? 'Revoca o renueva una vinculación existente para reutilizar un espacio.'
+                        : supportedModes.includes(mode) ? '' : 'Actualiza el servicio local a WAB 4.0.';
                 }
                 status.textContent = (list.items.length
-                    ? `WAB conectado · ${list.items.length} de ${slots} espacios configurados`
-                    : 'WAB conectado · Disponible para vincular teléfonos') + (addError ? ' · ' + addError : '');
+                    ? `WAB 4.0 conectado · ${list.items.length} de ${slots} espacios configurados`
+                    : 'WAB 4.0 conectado · Disponible para vincular teléfonos') + (addError ? ' · ' + addError : '');
                 const running = [...cards.values()].filter(card => card.peer?.connectionState === 'connected').length;
                 diagnostic(`Servidor HTTPS ${list.host}:${list.port} · ${running} transportes conectados · Mezclador ${audio?.state || 'sin inicializar'} · Grabador ${rec?.state || 'inactivo'}${fault ? ' · ' + fault : ''}`);
             } catch (error) {
@@ -663,7 +679,7 @@
                     'Servicio WAB no disponible. Pulsa Iniciar servicio WAB.';
                 const detail = await connectionFailure(stage, error);
                 if (cloud) $('wabStartStatus').textContent = detail;
-                diagnostic(detail);
+                diagnostic(detail, true);
             }
             if (closed || (cloud && !cloudCode && !operatorToken)) break;
             retry.disabled = online;

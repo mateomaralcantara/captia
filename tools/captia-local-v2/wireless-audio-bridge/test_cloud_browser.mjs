@@ -115,8 +115,13 @@ integration: try {
         const saved = await page.evaluate(() => Object.values(sessionStorage));
         assert.ok(saved.some(value => /^[A-Za-z0-9_-]{43}$/.test(value)));
         assert.ok(!saved.includes(code));
+        const bootstraps = [];
+        page.on('request', request => { if (request.url() === operator + '/bootstrap') bootstraps.push(request.url()); });
         await page.reload();
         await page.getByText('WAB local autorizado.').waitFor({timeout: 20000});
+        await page.getByRole('button', {name: 'Conectar con WAB local'}).click();
+        await page.getByText('WAB local autorizado.').waitFor({timeout: 5000});
+        assert.deepEqual(bootstraps, []);
     }
     for (const mode of ['video', 'audio', 'audiovisual']) {
         await page.locator('[data-wab-mode=' + mode + ']:visible:enabled').waitFor();
@@ -162,6 +167,10 @@ integration: try {
             await phone.goto(link);
             await phone.locator('#start:enabled').waitFor();
         }
+        await page.reload();
+        const restored = page.locator('#wabCards img[data-ui=qr]:visible');
+        await restored.nth(2).waitFor({timeout: 20000});
+        assert.equal(await restored.count(), 3);
         console.log((useLocal ? 'Local' : 'Cloud HTTPS') +
             ': receptor autorizado, 3 QR HTTPS decodificados y aceptados, vigencia de 24 horas.');
         break integration;
