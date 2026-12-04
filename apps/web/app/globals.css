@@ -40,6 +40,12 @@ body {
   opacity: 1;
 }
 
+.input.equipment-name::selection {
+  background-color: #bfdbfe;
+  color: #0f172a;
+  -webkit-text-fill-color: #0f172a;
+}
+
 .input.equipment-name:is(:autofill, :-webkit-autofill) {
   @apply inset-shadow-[0_0_0_100px_#ffffff];
   -webkit-text-fill-color: #0f172a;
