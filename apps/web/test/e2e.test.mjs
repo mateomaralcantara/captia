@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -164,7 +165,10 @@ before(async () => {
   }, path.join(root, "apps/web"));
   await waitFor(`${webUrl}/login`);
 
-  browser = await chromium.launch();
+  browser = await chromium.launch({
+    executablePath: process.env.CAPTIA_TEST_CHROMIUM,
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  });
 });
 
 after(async () => {
@@ -185,8 +189,49 @@ async function login(page, acc) {
   await page.getByLabel("Correo").fill(acc.email);
   await page.getByLabel("Contraseña").fill(acc.password);
   await page.getByRole("button", { name: "Entrar" }).click();
-  await page.waitForURL(`${webUrl}/`);
+  await page.waitForURL(`${webUrl}/produccion/control`);
 }
+
+test("producción conserva las interfaces originales sin exigir organización para navegar", async () => {
+  const page = await browser.newPage();
+  await login(page, users.other);
+  const modules = {
+    control: "captia-prototipo.html", monseo: "monseo.html", "recorder-pro": "recorder-pro.html",
+    "studio-pro": "studio-pro.html", "clipper-pro": "clipper-pro.html", "lab-pro": "lab-pro.html",
+    "publisher-pro": "publisher-pro.html", harness: "harness.html", wab: "wireless-audio-bridge/receive.html",
+  };
+  for (const [route, source] of Object.entries(modules)) {
+    const original = await readFile(path.join(root, "tools/captia-local-v2", source), "utf8");
+    const response = await page.goto(`${webUrl}/produccion/${route}`);
+    assert.equal(response.status(), 200, route);
+    assert.match(response.headers()["permissions-policy"], /camera=\(self\)/);
+    assert.equal(await page.locator("#captia-cloud-nav a[aria-current=page]").count(), 1);
+    const missing = await page.evaluate((html) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      return [...doc.querySelectorAll("button[id], input[id], select[id], canvas[id], video[id], audio[id]")]
+        .map((control) => control.id).filter((id) => !document.getElementById(id));
+    }, original);
+    assert.deepEqual(missing, [], route);
+    if (route === "recorder-pro") {
+      await page.locator("#cam1").click();
+      await page.waitForFunction(() => document.querySelector("video.hiddenvideo")?.readyState >= 2);
+      await page.locator("#mic").click();
+      await page.waitForFunction(() => typeof nodes !== "undefined" && Boolean(nodes.mic));
+      await page.locator("#disk").uncheck();
+      await page.locator("#start").click();
+      await page.waitForFunction(() => typeof rec !== "undefined" && rec?.state === "recording");
+      await page.waitForTimeout(1100);
+      await page.locator("#stop").click();
+      await page.waitForFunction(() => typeof recorded !== "undefined" && recorded?.size > 0);
+      const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
+      assert.match(download.suggestedFilename(), /\.(mp4|webm)$/);
+    }
+    await shot(page, `produccion-${route}`);
+  }
+  await page.goto(`${webUrl}/equipos`);
+  await page.getByRole("heading", { name: "Organización y membresía" }).waitFor();
+  await page.close();
+});
 
 test("sin sesión, el panel redirige al login; credenciales malas muestran error", async () => {
   const page = await browser.newPage();
@@ -204,6 +249,7 @@ test("TEST 001/003/009/012 — el administrador inicia sesión, crea una organiz
   const page = await browser.newPage();
   page.on("dialog", (d) => d.accept());
   await login(page, users.root);
+  await page.goto(`${webUrl}/administracion`);
 
   // Resumen con datos reales de la base.
   await page.getByText("Vista de plataforma").waitFor();
@@ -324,7 +370,7 @@ test("crear cuenta: alta con sesión inmediata, correo duplicado y confirmación
   await page.getByLabel("Contraseña", { exact: true }).fill("clave-segura-123");
   await page.getByLabel("Repite la contraseña").fill("clave-segura-123");
   await page.getByRole("button", { name: "Crear cuenta" }).click();
-  await page.waitForURL(`${webUrl}/`);
+  await page.waitForURL(`${webUrl}/produccion/control`);
   await page.getByText("Tu cuenta no pertenece aún a ninguna organización").waitFor();
   await shot(page, "05-cuenta-creada");
   const profile = (await db.query("select display_name from core.profiles where email = $1", [email])).rows[0];

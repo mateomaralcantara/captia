@@ -1,0 +1,91 @@
+/* Keep the original screen API contracts while CONNECT executes them on the selected workstation. */
+(() => {
+  "use strict";
+  const transport = window.fetch.bind(window);
+  const inFlight = new Map();
+  const wait = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+  const fail = (error, status) => Response.json({ error }, { status });
+  const context = document.getElementById("captia-cloud-context");
+  const selector = document.getElementById("captia-cloud-device");
+  const notice = document.getElementById("captia-cloud-notice");
+  const org = context?.dataset.org;
+  if (selector && org) {
+    const key = "captia-device-" + org;
+    const stored = localStorage.getItem(key);
+    if ([...selector.options].some((option) => option.value === stored)) selector.value = stored;
+    document.cookie = `captia_production_target=${org}.${selector.value}; Path=/; SameSite=Strict; Secure`;
+    selector.addEventListener("change", () => {
+      localStorage.setItem(key, selector.value);
+      location.reload();
+    });
+  } else {
+    document.cookie = "captia_production_target=; Path=/; SameSite=Strict; Secure; Max-Age=0";
+  }
+  async function request(body) {
+    return transport("/api/production", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+  async function execute(endpoint, method, data) {
+    const device = selector?.value;
+    const submitted = await request({ org, device, endpoint, method, data });
+    if (submitted.status !== 202) return submitted;
+    const { job } = await submitted.json();
+    for (let attempt = 0; attempt < 25; attempt++) {
+      await wait(attempt < 3 ? 1200 : 2500);
+      const fetched = await request({ org, device, job });
+      if (fetched.status === 202) continue;
+      if (!fetched.ok) return fetched;
+      const result = await fetched.json();
+      return Response.json(result.response, { status: result.status });
+    }
+    return fail("El equipo no respondió a tiempo. Consulta Equipos y resultados antes de volver a enviar.", 504);
+  }
+  async function upload(target, blob, headers) {
+    if (!(blob instanceof Blob) || !blob.size || blob.size > 8 * 1024 * 1024) {
+      return fail("La transferencia por CONNECT admite archivos de hasta 8 MiB.", 413);
+    }
+    const transfer = crypto.randomUUID();
+    const filename = decodeURIComponent(new Headers(headers).get("X-Filename") ?? blob.name ?? "grabacion.webm");
+    for (let offset = 0; offset < blob.size; offset += 42000) {
+      if (notice) notice.textContent = `Transfiriendo al equipo · ${Math.floor(offset * 100 / blob.size)}%`;
+      const piece = new Uint8Array(await blob.slice(offset, offset + 42000).arrayBuffer());
+      const block = btoa(String.fromCharCode(...piece));
+      const response = await execute("/api/transfer", "POST", { target, transfer, filename, offset, total: blob.size, block });
+      if (!response.ok || offset + piece.length === blob.size) {
+        if (notice) notice.textContent = response.ok ? "Archivo recibido por el equipo." : "Transferencia interrumpida.";
+        return response;
+      }
+    }
+    return fail("Transferencia incompleta.", 500);
+  }
+  window.fetch = async (input, options = {}) => {
+    if (typeof input !== "string" || !input.startsWith("/api/")) return transport(input, options);
+    if (notice) notice.textContent = "";
+    if (!org || context?.dataset.aal !== "aal2" || !selector?.value) {
+      const text = "Para esta operación se requiere una organización, MFA y un equipo autorizado.";
+      if (notice) notice.textContent = text;
+      return fail(text, 403);
+    }
+    const method = options.method ?? "GET";
+    if (options.body && typeof options.body !== "string") {
+      return upload(input, options.body, options.headers).catch(() => fail("Transferencia interrumpida.", 503));
+    }
+    let data;
+    try {
+      data = options.body ? JSON.parse(options.body) : undefined;
+    } catch {
+      return fail("Solicitud inválida.", 422);
+    }
+    // Several screens refresh state while a previous refresh is still in flight.
+    if (method === "GET" && inFlight.has(input)) return (await inFlight.get(input)).clone();
+    const pending = execute(input, method, data).catch(() => fail("No se pudo contactar a CAPTIA CONNECT.", 503));
+    if (method === "GET") inFlight.set(input, pending);
+    const result = (await pending).clone();
+    if (method === "GET") inFlight.delete(input);
+    return result;
+  };
+})();

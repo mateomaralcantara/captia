@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState, type ReactNode } from "react";
+import { useActionState, useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { connectAction } from "@/app/(control)/connect-actions";
 import type { ConnectState } from "@/lib/connect";
@@ -37,8 +37,6 @@ function Command({ org, children }: { org: string; children: (pending: boolean) 
 
 export function ProductionConnect({ org, data }: { org: string; data: ConnectState }) {
   const router = useRouter();
-  const [operation, setOperation] = useState("status");
-  const needsSource = ["trim", "clips", "audio"].includes(operation);
   const active = data.jobs.some((job) => ["queued", "running", "cancelling"].includes(job.status));
   useEffect(() => {
     if (!active) return;
@@ -49,7 +47,7 @@ export function ProductionConnect({ org, data }: { org: string; data: ConnectSta
   }, [active, router]);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <section className="space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5">
+      <section className="space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 lg:col-span-2">
         <h2 className="text-lg font-semibold">Equipos autorizados</h2>
         <Command org={org}>{(pending) => <>
           <input type="hidden" name="action" value="register" />
@@ -67,48 +65,6 @@ export function ProductionConnect({ org, data }: { org: string; data: ConnectSta
           </div>
         ))}
       </section>
-      <section className="space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5">
-        <h2 className="text-lg font-semibold">Nueva tarea</h2>
-        {data.devices.length === 0 ? <p>Registra un equipo para iniciar la producción remota.</p> :
-          <Command org={org}>{(pending) => <>
-            <input type="hidden" name="action" value="enqueue" />
-            <label className="block">Equipo
-              <select name="device" className="input bg-slate-950 text-white" required>
-                {data.devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
-              </select>
-            </label>
-            <label className="block">Operación
-              <select name="operation" value={operation} onChange={(event) => setOperation(event.target.value)} className="input bg-slate-950 text-white">
-                {Object.entries(operations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            {needsSource && <label className="block">Archivo en la carpeta <code>inbox</code> del equipo
-              <input name="source" required placeholder="entrevista.mp4" className="input bg-slate-950 text-white" />
-            </label>}
-            {operation === "trim" && <div className="grid grid-cols-2 gap-3">
-              <label>Inicio (s)<input name="start" type="number" min={0} step="any" required className="input bg-slate-950 text-white" /></label>
-              <label>Fin (s)<input name="end" type="number" min={0} step="any" required className="input bg-slate-950 text-white" /></label>
-            </div>}
-            {operation === "clips" && <label className="block">Segundos por clip
-              <input name="seconds" type="number" min={5} max={120} defaultValue={30} required className="input bg-slate-950 text-white" />
-            </label>}
-            {operation === "script" && <label className="block">Tema e instrucciones
-              <textarea name="prompt" required maxLength={4000} rows={5} className="input bg-slate-950 text-white" />
-            </label>}
-            {operation === "profile_create" && <div className="space-y-2">
-              <label className="block">Nombre del canal<input name="name" required maxLength={200} className="input bg-slate-950 text-white" /></label>
-              <label className="block">Plataforma<select name="platform" className="input bg-slate-950 text-white">
-                <option value="youtube">YouTube</option><option value="facebook">Facebook</option>
-                <option value="instagram">Instagram</option><option value="tiktok">TikTok</option>
-                <option value="other">Otra</option>
-              </select></label>
-              <label className="block">Nicho<input name="niche" required maxLength={200} className="input bg-slate-950 text-white" /></label>
-              <label className="block">Idioma<input name="language" required maxLength={40} className="input bg-slate-950 text-white" /></label>
-              <label className="block">Objetivo<textarea name="goal" required maxLength={500} className="input bg-slate-950 text-white" /></label>
-            </div>}
-            <button disabled={pending} className="btn">Poner en cola</button>
-          </>}</Command>}
-      </section>
       <section className="space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 lg:col-span-2">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">Actividad reciente</h2>
@@ -117,9 +73,9 @@ export function ProductionConnect({ org, data }: { org: string; data: ConnectSta
         {data.jobs.length === 0 && <p>Todavía no hay tareas.</p>}
         {data.jobs.map((job) => (
           <article key={job.id} className="space-y-2 border-t border-slate-700 pt-3">
-            <h3 className="font-medium">{operations[job.operation]}</h3>
+            <h3 className="font-medium">{operations[job.operation] ?? "Operación de producción"}</h3>
             <p className="text-sm">{labels[job.status]} · {job.progress}%</p>
-            {job.result != null && <pre className="whitespace-pre-wrap break-words rounded bg-slate-950 p-3 text-sm">{JSON.stringify(job.result, null, 2)}</pre>}
+            {job.result != null && job.operation !== "workspace" && <pre className="whitespace-pre-wrap break-words rounded bg-slate-950 p-3 text-sm">{JSON.stringify(job.result, null, 2)}</pre>}
             {["queued", "running"].includes(job.status) && <Command org={org}>{(pending) => <>
               <input type="hidden" name="action" value="cancel" />
               <input type="hidden" name="device" value={job.device_id} />

@@ -1,5 +1,6 @@
 """Outbound CAPTIA CONNECT worker. Each credential has a dedicated media workspace."""
 import argparse
+import atexit
 import hashlib
 import json
 import math
@@ -17,6 +18,7 @@ from urllib.request import build_opener, Request
 
 from captia_harness import NoRedirect, infer, status
 from captia_monseo import Engine
+from captia_workspace import ProductionWorkspace
 
 
 class Cancelled(Exception):
@@ -58,7 +60,7 @@ def process(args, heartbeat, timeout, capture=False):
                 return output.read(32_000).decode("utf-8")
 
 
-def execute(workspace, job, poll):
+def execute(workspace, job, poll, production=None):
     job_id = job["id"]
     if not re.fullmatch(r"[0-9a-f-]{36}", job_id):
         raise ValueError("Identificador inválido")
@@ -75,6 +77,8 @@ def execute(workspace, job, poll):
 
     heartbeat(True)
     operation, data = job["operation"], job["input"]
+    if operation == "workspace" and production is not None:
+        return production.execute(data, heartbeat)
     if operation == "status":
         return {"ffmpeg": bool(shutil.which("ffmpeg")), "ffprobe": bool(shutil.which("ffprobe")),
                 "adb": bool(shutil.which("adb")), "ollama": status(),
@@ -164,12 +168,14 @@ def main():
         (workspace / directory).mkdir(parents=True, exist_ok=True)
     print(f"CAPTIA CONNECT · {workspace}", flush=True)
     poll = cloud_client(args.api, secret)
+    production = ProductionWorkspace(workspace)
+    atexit.register(production.close)
     while True:
         try:
             job = poll({}).get("job")
             if job:
                 try:
-                    result = execute(workspace, job, poll)
+                    result = execute(workspace, job, poll, production)
                     outcome, progress = "done", 100
                 except Cancelled:
                     outcome, progress, result = "cancelled", 0, {}
@@ -183,7 +189,7 @@ def main():
             print(f"CAPTIA CLOUD devolvió HTTP {error.code}", file=sys.stderr)
         except OSError:
             print("Conexión con CAPTIA CLOUD interrumpida", file=sys.stderr)
-        time.sleep(5)
+        time.sleep(2)
 
 
 if __name__ == "__main__":

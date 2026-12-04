@@ -243,8 +243,7 @@ class Handler(BaseHTTPRequestHandler):
                 ident=p.rsplit('/',1)[-1]; j=lookup('lab_jobs',ident)
                 if not re.fullmatch(r'[a-f0-9]{32}',ident) or not j or j.get('mode')!='wav' or j.get('status')!='done': return self.reply(404,{'error':'Audio no encontrado'})
                 fpath=CB.external_path('LabAudio/'+ident+'.wav'); size=fpath.stat().st_size
-                self.send_response(200); self.send_header('Content-Type','audio/wav'); self.send_header('Content-Length',str(size)); self.end_headers()
-                with fpath.open('rb') as f: shutil.copyfileobj(f,self.wfile,256*1024)
+                self.send_media(fpath, size, 'audio/wav')
             elif p in {'/wab-assets/rtc.js', '/wab-assets/cinema-mixer.js', '/wab-assets/cinema-wab.js',
                        '/wab-assets/qr-control.js', '/wab-assets/jsQR.js'}:
                 try:
@@ -283,25 +282,28 @@ class Handler(BaseHTTPRequestHandler):
             elif p.startswith('/media/'):
                 m=lookup('media',p.split('/')[-1]);
                 if not m: return self.reply(404,{'error':'No encontrado'})
-                path=media_path(m); size=path.stat().st_size; a,b=0,size-1; status=200
-                if self.headers.get('Range'):
-                    match=re.fullmatch(r'bytes=(\d+)-(\d*)',self.headers['Range'])
-                    if not match or int(match[1])>=size: self.send_error(416); return
-                    a=int(match[1]); b=min(int(match[2]) if match[2] else b,b)
-                    if b<a: self.send_error(416); return
-                    status=206
-                self.send_response(status); self.send_header('Content-Type',mimetypes.guess_type(path.name)[0] or 'application/octet-stream'); self.send_header('Accept-Ranges','bytes'); self.send_header('Content-Length',str(b-a+1))
-                if status==206: self.send_header('Content-Range',f'bytes {a}-{b}/{size}')
-                self.end_headers()
-                with path.open('rb') as f:
-                    f.seek(a); remaining=b-a+1
-                    while remaining:
-                        chunk=f.read(min(1024*256,remaining));
-                        if not chunk: break
-                        self.wfile.write(chunk); remaining-=len(chunk)
+                path=media_path(m)
+                self.send_media(path, path.stat().st_size, mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
             else: self.reply(404,{'error':'Ruta no encontrada'})
         except (BrokenPipeError,ConnectionResetError): pass
         except Exception as e: self.reply(400,{'error':str(e)})
+    def send_media(self, path, size, content_type):
+        a,b=0,size-1; status=200
+        if self.headers.get('Range'):
+            match=re.fullmatch(r'bytes=(\d+)-(\d*)',self.headers['Range'])
+            if not match or int(match[1])>=size: self.send_error(416); return
+            a=int(match[1]); b=min(int(match[2]) if match[2] else b,b)
+            if b<a: self.send_error(416); return
+            status=206
+        self.send_response(status); self.send_header('Content-Type',content_type); self.send_header('Accept-Ranges','bytes'); self.send_header('Content-Length',str(b-a+1))
+        if status==206: self.send_header('Content-Range',f'bytes {a}-{b}/{size}')
+        self.end_headers()
+        with path.open('rb') as f:
+            f.seek(a); remaining=b-a+1
+            while remaining:
+                chunk=f.read(min(1024*256,remaining));
+                if not chunk: break
+                self.wfile.write(chunk); remaining-=len(chunk)
     def do_POST(self):
         if not self.valid(True): return
         p=urlsplit(self.path).path
@@ -421,6 +423,7 @@ def main():
 
 
 def serve_captia(server):
+    global HARNESS
     for j in STATE['lab_jobs']:
         if j['status']=='running': j.update(status='error',error='Proceso interrumpido; crea una nueva tarea.')
     STUDIO.recover()

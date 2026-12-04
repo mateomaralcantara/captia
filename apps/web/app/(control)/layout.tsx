@@ -63,7 +63,7 @@ export default async function ControlLayout({ children }: { children: React.Reac
           </Link>
         </div>
         <nav aria-label="Principal" className="px-3 pb-6">
-          <NavLinks items={[{ href: "/", label: lang === "es" ? "Producción" : "Production", implemented: true }]} pendingLabel={t.status.unavailable} />
+          <NavLinks items={[{ href: "/produccion/control", label: lang === "es" ? "Producción" : "Production", implemented: true }]} pendingLabel={t.status.unavailable} />
           <h2 className="mb-2 mt-5 px-3 text-xs font-semibold text-slate-400">{lang === "es" ? "Administración" : "Administration"}</h2>
           <NavLinks items={items} pendingLabel={t.status.unavailable} />
         </nav>

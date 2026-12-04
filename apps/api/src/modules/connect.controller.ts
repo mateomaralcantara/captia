@@ -14,6 +14,15 @@ function identifier(value: unknown): string {
 
 function jobInput(body: Record<string, unknown>) {
   const { operation, source, start, end, seconds, prompt } = body;
+  if (operation === "workspace") {
+    const { endpoint, method, data } = body;
+    if (typeof endpoint !== "string" || !/^\/api\/[a-z-]+(?:\/[a-z_-]+)?$/.test(endpoint) ||
+        (method !== "GET" && method !== "POST") ||
+        (method === "POST" && (!data || typeof data !== "object" || Array.isArray(data)))) {
+      throw new ProblemError("validation_failed");
+    }
+    return { operation, input: { endpoint, method, data: method === "POST" ? data : null } };
+  }
   if (operation === "status" || operation === "profiles") return { operation, input: {} };
   if (operation === "profile_create") {
     const profile = Object.fromEntries(Object.entries({ name: 200, niche: 200, language: 40, goal: 500 }).map(([field, max]) => {
@@ -60,6 +69,30 @@ export class ConnectController {
   @Get("organizations/:org/connect")
   list(@Req() req: AuthedRequest, @Param("org") org: string) {
     return this.user(req, org, "list");
+  }
+
+  @Get("organizations/:org/connect/jobs/:job")
+  async workspaceResult(@Req() req: AuthedRequest, @Param("org") org: string, @Param("job") job: string) {
+    const auth = authOf(req);
+    if (auth.claims.aal !== "aal2") throw new ProblemError("mfa_required");
+    return this.database.asUser(auth, async (db) => {
+      await db.query("reset role");
+      const { rows } = await db.query(
+        `select j.id, j.device_id, j.status, j.result, j.input->>'endpoint' as endpoint from captia_connect.jobs j
+           join captia_connect.devices d on d.id = j.device_id and not d.revoked
+           join core.organizations o on o.id = d.organization_id and o.status = 'active'
+           join core.organization_members m on m.organization_id = o.id and m.user_id = d.owner_id and m.status = 'active'
+           join core.role_permissions r on r.role_id = m.role_id and r.permission_key = 'production.operate'
+          where o.id = $1 and d.owner_id = auth.uid() and j.id = $2 and j.operation = 'workspace'
+          for update of j`,
+        [identifier(org), identifier(job)]);
+      if (!rows[0]) throw new ProblemError("not_found");
+      const { id, endpoint, ...result } = rows[0];
+      if (endpoint === "/api/asset_read" && result.status === "done") {
+        await db.query("update captia_connect.jobs set result = null where id = $1", [id]);
+      }
+      return result;
+    });
   }
 
   @Post("organizations/:org/connect")
@@ -113,7 +146,7 @@ export class ConnectController {
         const progress = body.progress;
         const terminal = body.status === "done" || body.status === "failed" || body.status === "cancelled";
         if (typeof progress !== "number" || !Number.isInteger(progress) || progress < 0 || progress > 100 ||
-            (terminal && (!body.result || typeof body.result !== "object" || JSON.stringify(body.result).length > 16000))) {
+            (terminal && (!body.result || typeof body.result !== "object" || JSON.stringify(body.result).length > 80000))) {
           throw new ProblemError("validation_failed");
         }
         const { rows: updated } = await db.query(`update captia_connect.jobs set

@@ -6,11 +6,12 @@ export type ConnectState = {
   jobs: { id: string; device_id: string; operation: string; status: string; progress: number; result: unknown }[];
 };
 
-export async function connectRequest(org: string, body?: Record<string, unknown>) {
+export async function connectRequest(org: string, body?: Record<string, unknown>, job?: string) {
   const url = apiBaseUrl();
   const token = await accessToken();
   if (!url || !token) throw new Error("Sesión de CAPTIA requerida.");
-  const response = await fetch(`${url}/v1/organizations/${encodeURIComponent(org)}/connect`, {
+  const suffix = job ? `/jobs/${encodeURIComponent(job)}` : "";
+  const response = await fetch(`${url}/v1/organizations/${encodeURIComponent(org)}/connect${suffix}`, {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,

@@ -1,0 +1,188 @@
+"""Private CAPTIA production engine for a CONNECT credential."""
+import gzip
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+from base64 import b64decode, b64encode
+import re
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener, ProxyHandler
+
+READ = {"/api/state", "/api/monseo/state", "/api/lab/catalog", "/api/publisher", "/api/harness"}
+WRITE = {
+    "/api/render", "/api/clipper", "/api/idea",
+    *("/api/studio/" + name for name in ("save", "export", "cancel")),
+    *("/api/lab/" + name for name in ("run", "cancel")),
+    *("/api/clipper-pro/" + name for name in ("run", "cancel", "import")),
+    *("/api/harness/" + name for name in ("run", "review", "cancel")),
+    *("/api/monseo/" + name for name in ("channel", "source", "opportunity", "metric", "experiment",
+                                        "memory", "enqueue", "stop", "review", "cancel", "retry")),
+    *("/api/publisher/" + name for name in ("account", "disable", "campaign", "edit", "approve",
+                                           "pause", "manual_done", "metrics")),
+}
+LIMIT = 4 * 1024 * 1024
+TRANSFER_LIMIT = 8 * 1024 * 1024
+UPLOAD = {"/api/recorder/import", "/api/studio/asset", "/api/clipper-pro/branding",
+          "/api/upload", "/api/clipper-pro/upload"}
+
+
+class ProductionWorkspace:
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.port_file = workspace / "engine.port"
+        self.child = None
+        self.origin = None
+        self.token = None
+        self.opener = build_opener(ProxyHandler({}))
+
+    def start(self, heartbeat):
+        if self.child and self.child.poll() is None and self.origin:
+            return
+        self.port_file.unlink(missing_ok=True)
+        env = {**os.environ, "CAPTIA_DATA": str(self.workspace / "library"),
+               "CAPTIA_CLIPPER_HOME": str(self.workspace / "production")}
+        self.child = subprocess.Popen([sys.executable, __file__, str(self.port_file)], env=env,
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 15
+        try:
+            while not self.port_file.exists():
+                if self.child.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Motor audiovisual no disponible")
+                heartbeat()
+                time.sleep(0.1)
+            self.origin = "http://127.0.0.1:" + self.port_file.read_text(encoding="ascii")
+            _, state = self.request("/api/state", "GET", None)
+            self.token = state["token"]
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self.child:
+            self.child.stdin.close()
+            try:
+                self.child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait()
+        self.child = self.origin = self.token = None
+
+    def request(self, path, method, data, upload=None):
+        headers = {"Origin": self.origin, "X-Captia-Token": self.token or "",
+                   "Content-Type": "application/json"}
+        if upload is not None:
+            from urllib.parse import quote
+            headers.update({"Content-Type": "application/octet-stream", "X-Filename": quote(data["filename"])})
+        request = Request(self.origin + path, method=method, headers=headers,
+                          data=None if method == "GET" else upload if upload is not None else json.dumps(data).encode())
+        try:
+            response = self.opener.open(request, timeout=15)
+        except HTTPError as error:
+            response = error
+        with response:
+            raw = response.read(LIMIT + 1)
+            if len(raw) > LIMIT:
+                raise ValueError("Respuesta audiovisual demasiado grande")
+            return response.status, json.loads(raw)
+
+    def upload(self, data, heartbeat):
+        target, transfer = data.get("target"), data.get("transfer")
+        filename, total, offset = data.get("filename"), data.get("total"), data.get("offset")
+        if target not in UPLOAD or not isinstance(transfer, str) or not re.fullmatch(r"[0-9a-f-]{36}", transfer):
+            return pack(422, {"error": "Destino de transferencia inválido"})
+        if (type(total) is not int or not 0 < total <= TRANSFER_LIMIT or type(offset) is not int
+                or not isinstance(filename, str) or not 0 < len(filename) <= 180
+                or any(c in filename for c in "/\\\r\n")):
+            return pack(422, {"error": "Archivo o rango inválido"})
+        staged = self.workspace / "staging"
+        staged.mkdir(exist_ok=True)
+        partial = staged / transfer
+        for old in staged.iterdir():
+            if old.is_file() and time.time() - old.stat().st_mtime > 3600:
+                old.unlink(missing_ok=True)
+        if not partial.exists() and sum(f.stat().st_size for f in staged.iterdir()) >= 64 * 1024 * 1024:
+            return pack(413, {"error": "Espacio de transferencias temporales agotado"})
+        block = b64decode(data.get("block") or "", validate=True)
+        current = partial.stat().st_size if partial.exists() else 0
+        if current != offset or not 0 < len(block) <= 42000 or current + len(block) > total:
+            return pack(409, {"error": "La transferencia quedó fuera de secuencia"})
+        with partial.open("ab") as output:
+            output.write(block)
+        if current + len(block) < total:
+            return pack(200, {"received": current + len(block)})
+        try:
+            self.start(heartbeat)
+            heartbeat()
+            code, result = self.request(target, "POST", {"filename": filename}, upload=partial.read_bytes())
+            return pack(code, result)
+        finally:
+            partial.unlink(missing_ok=True)
+
+    def execute(self, args, heartbeat):
+        path, method = args["endpoint"], args["method"]
+        if method == "POST" and path == "/api/transfer":
+            return self.upload(args["data"], heartbeat)
+        if method == "POST" and path == "/api/asset_read":
+            return self.read_asset(args["data"], heartbeat)
+        if not (method == "GET" and path in READ or method == "POST" and path in WRITE):
+            return pack(422, {"error": "Operación sin contrato de CAPTIA CONNECT"})
+        self.start(heartbeat)
+        heartbeat()
+        code, data = self.request(path, method, args.get("data"))
+        if path == "/api/state":
+            data["token"] = "connect"
+            data.get("health", {}).pop("data", None)
+        return pack(code, data)
+
+    def read_asset(self, data, heartbeat):
+        identifier, start, kind = data.get("id"), data.get("start"), data.get("kind")
+        if (not isinstance(identifier, str) or not re.fullmatch(r"[a-f0-9]{32}", identifier)
+                or type(start) is not int or not 0 <= start <= 2**32 or kind not in ("media", "lab")):
+            return pack(422, {"error": "Archivo o rango inválido"})
+        self.start(heartbeat)
+        heartbeat()
+        asset = ("/media/" if kind == "media" else "/api/lab/audio/") + identifier
+        request = Request(self.origin + asset, headers={"Range": f"bytes={start}-{start + 47999}"})
+        try:
+            with self.opener.open(request, timeout=15) as response:
+                if response.status != 206:
+                    return pack(502, {"error": "El motor no admite intervalos para este archivo"})
+                return pack(206, {"bytes": b64encode(response.read(48000)).decode(),
+                                  "range": response.headers["Content-Range"],
+                                  "type": response.headers.get_content_type()})
+        except HTTPError as error:
+            error.close()
+            return pack(error.code, {"error": "Archivo no disponible en el equipo"})
+
+
+def pack(code, data):
+    compressed = b64encode(gzip.compress(json.dumps(data, ensure_ascii=False).encode())).decode()
+    if len(compressed) > 76000:
+        return pack(413, {"error": "El estado supera el tamaño admitido por CONNECT"})
+    return {"http": code, "gzip": compressed}
+
+
+def serve(port_file):
+    import server
+
+    def stop_when_disconnected():
+        sys.stdin.buffer.read()
+        os._exit(0)
+
+    threading.Thread(target=stop_when_disconnected, daemon=True).start()
+    with server.CaptiaHTTPServer(("127.0.0.1", 0), server.Handler) as http:
+        server.PORT = http.server_address[1]
+        server.HOST = f"127.0.0.1:{server.PORT}"
+        pending = port_file.with_suffix(".pending")
+        pending.write_text(str(server.PORT), encoding="ascii")
+        pending.replace(port_file)
+        server.serve_captia(http)
+
+
+if __name__ == "__main__":
+    serve(Path(sys.argv[1]))

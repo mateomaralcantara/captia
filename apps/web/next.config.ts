@@ -1,6 +1,7 @@
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import type { NextConfig } from "next";
+import { productionModules, wabAssets } from "./lib/production-modules";
 
 const workspaceRoot = path.resolve(__dirname, "../..");
 
@@ -16,6 +17,7 @@ const contentSecurityPolicy = [
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
   "font-src 'self' data:",
   `connect-src 'self'${isDev ? " ws:" : ""}`,
   "frame-ancestors 'none'",
@@ -28,8 +30,24 @@ const contentSecurityPolicy = [
 const nextConfig: NextConfig = {
   turbopack: { root: workspaceRoot },
   outputFileTracingRoot: workspaceRoot,
+  outputFileTracingIncludes: {
+    "/produccion/*": [
+      ...Object.values(productionModules).map(({ file }) => `../../tools/captia-local-v2/${file}`),
+      ...Array.from(wabAssets, (file) => `../../tools/captia-local-v2/wireless-audio-bridge/${file}`),
+    ],
+  },
+  outputFileTracingExcludes: {
+    "/*": ["../../tools/captia-local-v2/{data,__pycache__,*-backups,.wab3-*}/**",
+      "../../tools/captia-local-v2/**/{.env*,*.pem,*.key,*.sqlite*,*.db,*.mp4,*.webm,*.wav,*.backup-*}"],
+  },
   reactStrictMode: true,
   poweredByHeader: false,
+  async rewrites() {
+    return [
+      { source: "/media/:id", destination: "/api/production-media/media/:id" },
+      { source: "/api/lab/audio/:id", destination: "/api/production-media/lab/:id" },
+    ];
+  },
   async headers() {
     return [
       {
@@ -42,6 +60,10 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
           ...(isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
         ],
+      },
+      {
+        source: "/produccion/:module",
+        headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" }],
       },
     ];
   },

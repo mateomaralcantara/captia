@@ -4,8 +4,8 @@ from pathlib import Path
 
 ENGINE_LOCK = threading.Lock()
 BASE = Path(os.environ.get('CAPTIA_CLIPPER_HOME', r'E:\CAPTIA\Clipper')).resolve()
-PYTHON = BASE / 'venv' / 'Scripts' / 'python.exe'
-ENGINE = BASE / 'captia_clipper_pro.py'
+PYTHON = Path(os.environ.get('CAPTIA_CLIPPER_PYTHON', str(BASE / 'venv' / 'Scripts' / 'python.exe'))).resolve()
+ENGINE = Path(os.environ.get('CAPTIA_CLIPPER_ENGINE', str(BASE / 'captia_clipper_pro.py'))).resolve()
 JOB_RE = re.compile(r'job-\d{8}-\d{6}-[0-9a-f]{6}')
 CLIP_RE = re.compile(r'clip_\d{2}\.mp4')
 
@@ -98,7 +98,7 @@ def import_history(probe, add, lookup, now):
 def execute(job, source, update, probe, add, lookup, now):
     if not ready(): raise RuntimeError('Motor o entorno virtual Clipper no disponible')
     if shutil.disk_usage(BASE).free < 2*1024**3: raise RuntimeError('Menos de 2 GiB libres en Clipper')
-    env={**os.environ,'PYTHONUTF8':'1','PYTHONUNBUFFERED':'1','HF_HOME':str(BASE/'Cache'),'HF_HUB_OFFLINE':'1','TEMP':str(BASE/'Temp'),'TMP':str(BASE/'Temp')}
+    env={**os.environ,'PYTHONUTF8':'1','PYTHONUNBUFFERED':'1','HF_HOME':os.environ.get('CAPTIA_CLIPPER_MODEL_CACHE', str(BASE/'Cache')),'HF_HUB_OFFLINE':'1','TEMP':str(BASE/'Temp'),'TMP':str(BASE/'Temp')}
     for name in ('Temp','Logs','Clips'): (BASE/name).mkdir(parents=True,exist_ok=True)
     log=BASE/'Logs'/('panel-'+job['id']+'.log')
     update(job,status='running',stage='Iniciando motor',progress=0,started=now(),log=log.name,source_key=source_key(source))

@@ -155,7 +155,7 @@ export function EnrollMfa({ t }: { t: Dictionary }) {
   );
 }
 
-export function CreateOrganizationForm({ t }: { t: Dictionary }) {
+export function CreateOrganizationForm({ t, requireMembership = false }: { t: Dictionary; requireMembership?: boolean }) {
   const [state, action] = useActionState(createOrganizationAction, initial);
   // Misma clave mientras se reintenta tras un error (idempotente); clave nueva tras crear con éxito.
   const [firstKey] = useState(() => crypto.randomUUID());
@@ -172,9 +172,10 @@ export function CreateOrganizationForm({ t }: { t: Dictionary }) {
         <input className="input" id="org-slug" name="slug" required pattern="[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?" placeholder="empresa-001" />
       </div>
       <Submit>{t.common.create}</Submit>
+      {requireMembership ? <input type="hidden" name="addCreatorAsMember" value="on" /> :
       <label className="flex items-center gap-2 text-sm md:col-span-3">
         <input type="checkbox" name="addCreatorAsMember" defaultChecked /> {t.customers.addMe}
-      </label>
+      </label>}
       {state.error ? <div className="md:col-span-3"><ErrorNote message={errorMessage(t, state.error)} /></div> : null}
     </form>
   );

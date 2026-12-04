@@ -12,18 +12,9 @@ export async function connectAction(org: string, _previous: Reply, form: FormDat
       name: form.get("name"),
       device: form.get("device"),
       job: form.get("job"),
-      operation: form.get("operation"),
-      source: form.get("source"),
-      start: Number(form.get("start")),
-      end: Number(form.get("end")),
-      seconds: Number(form.get("seconds")),
-      prompt: form.get("prompt"),
-      niche: form.get("niche"),
-      platform: form.get("platform"),
-      language: form.get("language"),
-      goal: form.get("goal"),
     });
     revalidatePath("/");
+    revalidatePath("/equipos");
     return response.secret ? { secret: response.secret } : { message: "Solicitud registrada." };
   } catch (error) {
     return { error: true, message: error instanceof Error ? error.message : "CAPTIA CONNECT no está disponible." };
