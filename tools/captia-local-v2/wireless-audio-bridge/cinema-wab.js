@@ -8,24 +8,35 @@
     }
     if (typeof wabPost !== 'function' || typeof wabGather !== 'function') return wabLoadError('rtc.js');
     if (!window.isSecureContext || !window.RTCPeerConnection || !window.crypto?.randomUUID) {
-        $('wabStatus').textContent = 'WAB requiere un navegador compatible y Cinema Recorder en localhost o 127.0.0.1.';
+        $('wabStatus').textContent = 'WAB requiere WebRTC y un contexto seguro. Abre Cinema Recorder en HTTPS o en localhost.';
         $('wabRetry').onclick = () => location.reload();
         return;
     }
     const base = $('wabServiceLink').href.replace(/\/$/, '');
+    const cloud = Boolean($('captia-cloud-context'));
     const owner = crypto.randomUUID();
     const cards = new Map();
     const qrCenter = window.captiaQr;
     const add = $('wabAdd'), retry = $('wabRetry'), status = $('wabStatus');
     const startService = $('wabStart');
-    let wake, adding = false, addError = '';
+    let wake, adding = false, addError = '', cloudCode = '', recovering = false;
     let operatorToken, boot, online = false, closed = false, slots = 0, lastPoll = 0;
-    const api = (path, data = {}) => wabPost(base, path, {owner, ...data}, operatorToken);
+    const api = (path, data = {}) => wabPost(base, path, {owner, ...data}, operatorToken, cloud ? 'loopback' : undefined);
     const diagnostic = message => { $('wabDiagnostic').textContent = message; };
     const validQr = card => card.item.lifecycle === 'valid' && performance.now() < card.deadline;
     qrCenter?.setRecognizer(value => [...cards.values()].some(card => validQr(card) && card.item.url === value));
 
     startService.onclick = async () => {
+        if (cloud) {
+            const field = $('wabCloudCode');
+            if (!field.value.trim()) { $('wabStartStatus').textContent = 'Introduce el código de la consola WAB local.'; return; }
+            cloudCode = field.value.trim();
+            field.value = '';
+            $('wabStartStatus').textContent = 'Conectando con WAB en esta computadora…';
+            if (recovering) wake?.();
+            else recover();
+            return;
+        }
         startService.disabled = true;
         const feedback = $('wabStartStatus');
         feedback.textContent = 'Iniciando WAB…';
@@ -44,6 +55,11 @@
             startService.disabled = false;
         }
     };
+    if (cloud) {
+        $('wabCloudSetup').hidden = false;
+        startService.textContent = 'Conectar con WAB local';
+        status.textContent = 'Inicia WAB para este origen e introduce el código de su consola.';
+    }
     const historyLabels = {waiting: 'Esperando vinculación', online: 'En línea',
         offline: 'Desconectado', revoked: 'Revocado', expired: 'Vencido'};
 
@@ -373,6 +389,7 @@
 
     retry.hidden = false;
     retry.onclick = () => {
+        if (cloud && !cloudCode) { $('wabCloudCode').focus(); return; }
         retry.disabled = true;
         status.textContent = 'Comprobando el servicio WAB…';
         wake?.();
@@ -411,16 +428,24 @@
     }, 150);
 
     async function recover() {
+        if (recovering) return;
+        recovering = true;
         status.textContent = 'Comprobando el servicio WAB…';
-        while (!closed) {
+        while (!closed && (!cloud || cloudCode)) {
             try {
                 if (!operatorToken) {
                     const health = await fetch(base + '/health', {
                         cache: 'no-store', signal: AbortSignal.timeout(3500),
+                        redirect: 'error', ...(cloud ? {targetAddressSpace: 'loopback'} : {}),
                     });
                     if (!health.ok) throw Error('/health: HTTP ' + health.status);
                     if ((await health.json()).version !== 3) throw Error('Se requiere WAB 3');
-                    operatorToken = (await api('/bootstrap')).token;
+                    try {
+                        operatorToken = (await api('/bootstrap', cloud ? {code: cloudCode} : {})).token;
+                    } catch (error) {
+                        if (cloud && error.status === 403) cloudCode = '';
+                        throw error;
+                    }
                     if (!operatorToken) throw Error('WAB no entregó una credencial de operador');
                 }
                 const known = Object.fromEntries([...cards].map(([id, card]) => [id, card.item.session_id]));
@@ -428,6 +453,7 @@
                 const list = await api('/list', {known});
                 if (closed) break;
                 online = true;
+                if (cloud) $('wabStartStatus').textContent = 'WAB local autorizado.';
                 lastPoll = performance.now();
                 if (boot !== list.boot) for (const card of cards.values()) closePeer(card);
                 boot = list.boot;
@@ -459,18 +485,22 @@
                 online = false;
                 for (const card of cards.values()) closePeer(card);
                 add.disabled = true;
-                status.textContent = error.status === 409 ? 'WAB conectado · ' + error.message :
+                status.textContent = error.status === 409 ? 'WAB conectado · ' + error.message : cloud ?
+                    'Sin señalización WAB. Usa esta computadora, inicia WAB con este origen HTTPS y concede acceso a aplicaciones locales en el navegador.' :
                     'Servicio WAB no disponible. Pulsa Iniciar servicio WAB.';
+                if (cloud) $('wabStartStatus').textContent = error.message;
                 diagnostic(base + ' · ' + error.message);
             }
-            if (closed) break;
+            if (closed || (cloud && !cloudCode)) break;
             retry.disabled = online;
             await new Promise(resolve => {
                 const timer = setTimeout(() => wake(), online ? 650 : 3000);
                 wake = () => { clearTimeout(timer); wake = null; resolve(); };
             });
         }
+        recovering = false;
+        retry.disabled = false;
     }
 
-    recover();
+    if (!cloud) recover();
 })();

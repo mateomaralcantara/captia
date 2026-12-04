@@ -1,4 +1,5 @@
 import concurrent.futures
+from contextlib import closing
 import http.client
 import json
 import pathlib
@@ -149,21 +150,23 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual(len(self.operator('/list')['items']), 2)
 
     def test_operator_http_host_origin_and_token(self):
+        cloud = 'https://captia.example.test'
+        code = secrets.token_urlsafe(18)
         with ThreadingHTTPServer(('127.0.0.1', 0), handler(self.state, False)) as server:
             port = server.server_port
             with patch('wab.OPERATOR_PORT', port):
-                server.RequestHandlerClass = handler(self.state, False)
+                server.RequestHandlerClass = handler(self.state, False, cloud, code)
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             try:
-                def post(path, origin, token='', host=None):
+                def post(path, origin, token='', host=None, cloud_code=None):
                     connection = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
                     try:
                         headers = {'Origin': origin, 'Content-Type': 'application/json',
                                    'Authorization': 'Bearer ' + token}
                         if host:
                             headers['Host'] = host
-                        connection.request('POST', path, json.dumps({'owner': self.owner}), headers)
+                        connection.request('POST', path, json.dumps({'owner': self.owner, 'code': cloud_code}), headers)
                         response = connection.getresponse()
                         return response.status, json.loads(response.read())
                     finally:
@@ -176,6 +179,20 @@ class SessionsTest(unittest.TestCase):
                 status, authorized = post('/bootstrap', origin)
                 self.assertEqual(status, 200)
                 self.assertEqual(post('/list', origin, authorized['token'])[0], 200)
+                self.assertEqual(post('/bootstrap', 'https://untrusted.invalid', cloud_code=code)[0], 403)
+                self.assertEqual(post('/bootstrap', cloud)[0], 403)
+                self.assertEqual(post('/bootstrap', cloud, cloud_code='incorrecto')[0], 403)
+                status, authorized = post('/bootstrap', cloud, cloud_code=code)
+                self.assertEqual(status, 200)
+                self.assertEqual(post('/list', cloud, authorized['token'])[0], 200)
+                with closing(http.client.HTTPConnection('127.0.0.1', port, timeout=3)) as connection:
+                    connection.request('OPTIONS', '/bootstrap', headers={
+                        'Origin': cloud, 'Access-Control-Request-Private-Network': 'true',
+                    })
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.getheader('Access-Control-Allow-Origin'), cloud)
+                    self.assertEqual(response.getheader('Access-Control-Allow-Private-Network'), 'true')
             finally:
                 server.shutdown()
                 worker.join()

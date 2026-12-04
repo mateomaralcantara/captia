@@ -2,7 +2,7 @@
 
 const wabDelay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function wabPost(base, path, data, credential) {
+async function wabPost(base, path, data, credential, targetAddressSpace) {
     const response = await fetch(base + path, {
         method: 'POST',
         headers: {
@@ -11,6 +11,8 @@ async function wabPost(base, path, data, credential) {
         },
         body: JSON.stringify(data),
         cache: 'no-store',
+        redirect: 'error',
+        ...(targetAddressSpace ? {targetAddressSpace} : {}),
         signal: AbortSignal.timeout(3500),
     });
     const result = await response.json().catch(() => null);

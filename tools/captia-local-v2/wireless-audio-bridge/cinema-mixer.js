@@ -97,7 +97,7 @@ $('mixAddInput').onclick = async () => {
             stream.getAudioTracks()[0]?.getSettings().deviceId === device);
         if (isDuplicate(requested)) throw Error('Esta entrada de audio ya está activa.');
         const processing = $('mixInputProcessing').checked;
-        input = await navigator.mediaDevices.getUserMedia({audio: {deviceId: {exact: requested},
+        input = await mediaApi('microphone').getUserMedia({audio: {deviceId: {exact: requested},
             echoCancellation: processing, noiseSuppression: processing, autoGainControl: false}});
         const track = input.getAudioTracks()[0];
         if (isDuplicate(track.getSettings().deviceId)) throw Error('El navegador eligió una entrada ya activa.');
@@ -110,9 +110,11 @@ $('mixAddInput').onclick = async () => {
         row.className = 'row';
         row.innerHTML = '<strong></strong><label><input type="checkbox" checked> Incluir</label>' +
             '<label><input type="checkbox"> Monitorizar</label><label>Ganancia <input type="range" min="0" max="2" step=".01" value="1"></label>' +
-            '<meter min="-60" max="0" aria-label="Nivel de entrada en dBFS"></meter><button type="button">Retirar entrada</button>';
+            '<meter min="-60" max="0" aria-label="Nivel de entrada en dBFS"></meter>' +
+            '<label><input type="checkbox" class="isoPick"> Grabar pista ISO</label><button type="button">Retirar entrada</button>';
         row.querySelector('strong').textContent = track.label || 'Entrada adicional';
         const [include, monitor, gain] = row.querySelectorAll('input');
+        row.querySelector('.isoPick').value = key;
         const meter = row.querySelector('meter');
         const remove = () => {
             clearInterval(timer);
@@ -134,7 +136,7 @@ $('mixAddInput').onclick = async () => {
         list.append(row);
     } catch (error) {
         input?.getTracks().forEach(track => track.stop());
-        msg(error.message);
+        msg(captureError(error));
     } finally {
         busy = false;
     }

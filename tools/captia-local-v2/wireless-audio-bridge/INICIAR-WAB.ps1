@@ -1,4 +1,4 @@
-param([string]$IP, [string]$Hostname)
+param([string]$IP, [string]$Hostname, [string]$CloudOrigin)
 $ErrorActionPreference = 'Stop'
 $Python = Join-Path $env:LOCALAPPDATA 'CAPTIA\WAB\venv\Scripts\python.exe'
 if (!(Test-Path -LiteralPath $Python)) {
@@ -23,4 +23,5 @@ if ($IP -notin $Addresses.IPAddress) { throw 'La IP no pertenece a un adaptador 
 if ($LASTEXITCODE -ne 0) { throw 'El Python seleccionado requiere qrcode y cryptography para WAB.' }
 $WabArgs = @('--ip', $IP)
 if ($Hostname) { $WabArgs += @('--hostname', $Hostname) }
+if ($CloudOrigin) { $WabArgs += @('--cloud-origin', $CloudOrigin) }
 & $Python -u (Join-Path $PSScriptRoot 'wab.py') @WabArgs

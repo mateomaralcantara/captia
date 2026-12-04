@@ -67,9 +67,9 @@ def certs(host,folder):
     return root,cert,key
 
 
-def handler(state, mobile):
+def handler(state, mobile, cloud_origin=None, cloud_code=None):
     expected = f'{state.host}:{state.lan_port}' if mobile else f'127.0.0.1:{OPERATOR_PORT}'
-    origins = {f'https://{expected}'} if mobile else ALLOWED
+    origins = {f'https://{expected}'} if mobile else ALLOWED | ({cloud_origin} if cloud_origin else set())
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -90,11 +90,13 @@ def handler(state, mobile):
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('X-Frame-Options', 'DENY')
             origin = self.headers.get('Origin')
-            if not mobile and origin in ALLOWED:
+            if not mobile and origin in origins:
                 self.send_header('Access-Control-Allow-Origin', origin)
                 self.send_header('Vary', 'Origin')
                 self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
                 self.send_header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+                if origin == cloud_origin and self.headers.get('Access-Control-Request-Private-Network') == 'true':
+                    self.send_header('Access-Control-Allow-Private-Network', 'true')
             self.end_headers()
             self.wfile.write(data)
 
@@ -140,10 +142,9 @@ def handler(state, mobile):
             path = urlsplit(self.path).path
             if self.headers.get_content_type() != 'application/json':
                 return self.reply(415, {'error': 'Se requiere JSON'})
-            if not mobile and path == '/bootstrap':
-                return self.reply(200, {'token': state.admin})
             credential = self.headers.get('Authorization', '').removeprefix('Bearer ')
-            if not mobile and not secrets.compare_digest(credential.encode(), state.admin.encode()):
+            bootstrap = not mobile and path == '/bootstrap'
+            if not mobile and not bootstrap and not secrets.compare_digest(credential.encode(), state.admin.encode()):
                 return self.reply(403, {'error': 'Receptor no autorizado'})
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -152,6 +153,12 @@ def handler(state, mobile):
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise ValueError()
+                if bootstrap:
+                    if cloud_origin and self.headers.get('Origin') == cloud_origin:
+                        code = data.get('code')
+                        if not isinstance(code, str) or not secrets.compare_digest(code.encode(), cloud_code.encode()):
+                            return self.reply(403, {'error': 'Código local de Cinema Recorder incorrecto o vencido. Usa el código de la consola WAB actual.'})
+                    return self.reply(200, {'token': state.admin})
                 credential = credential if credential.isascii() else ''
                 result = state.request(path, data, credential, mobile)
             except (ValueError, RecursionError):
@@ -170,7 +177,11 @@ def main():
     parser.add_argument('--hostname', default=os.environ.get('WAB_HOSTNAME'))
     parser.add_argument('--cert-dir', type=pathlib.Path, default=os.environ.get('WAB_CERT_DIR', private_dir / 'tls'))
     parser.add_argument('--database', type=pathlib.Path, default=os.environ.get('WAB_DATABASE', private_dir / 'wab3' / 'sessions.sqlite3'))
+    parser.add_argument('--cloud-origin', help='Origen HTTPS exacto de Cinema Recorder Cloud autorizado para usar el WAB local')
     args = parser.parse_args()
+    if args.cloud_origin and not re.fullmatch(r'https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?', args.cloud_origin):
+        parser.error('Indica el origen HTTPS exacto, sin ruta ni barra final')
+    cloud_code = secrets.token_urlsafe(18) if args.cloud_origin else None
     ip = ipaddress.IPv4Address(args.ip)
     if not any(ip in ipaddress.IPv4Network(network) for network in ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']):
         parser.error('Usa la IPv4 privada de tu adaptador Wi-Fi/Ethernet')
@@ -194,7 +205,7 @@ def main():
     local = WabHTTPServer(('127.0.0.1', OPERATOR_PORT), BaseHTTPRequestHandler)
     with local, WabHTTPServer((str(ip), LAN_PORT), BaseHTTPRequestHandler) as lan:
         state = State(host, args.database, ttl, slots, lan_port=LAN_PORT)
-        local.RequestHandlerClass = handler(state, False)
+        local.RequestHandlerClass = handler(state, False, args.cloud_origin, cloud_code)
         lan.RequestHandlerClass = handler(state, True)
         root, cert, key = certs(host, args.cert_dir)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -216,6 +227,9 @@ def main():
         print(f'CAPTIA WAB 3.0 | Cinema Recorder: http://127.0.0.1:{PORT}/recorder-pro', flush=True)
         print(f'Móvil: https://{host}:{LAN_PORT}/ | Diagnóstico: http://127.0.0.1:{OPERATOR_PORT}/', flush=True)
         print(f'Certificado público: {root}', flush=True)
+        if cloud_code:
+            print(f'Cinema Recorder Cloud autorizado: {args.cloud_origin}', flush=True)
+            print(f'Código local de Cinema Recorder: {cloud_code}', flush=True)
         try:
             lan.serve_forever()
         except KeyboardInterrupt:
