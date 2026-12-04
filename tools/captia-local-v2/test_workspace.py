@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from captia_workspace import ProductionWorkspace
 
@@ -20,8 +21,8 @@ class WorkspaceTests(unittest.TestCase):
         self.engine = ProductionWorkspace(self.root)
         self.addCleanup(self.engine.close)
 
-    def call(self, endpoint, data=None, expected=200):
-        result = self.engine.execute({
+    def call(self, endpoint, data=None, expected=200, engine=None):
+        result = (engine or self.engine).execute({
             "endpoint": endpoint, "method": "GET" if data is None else "POST", "data": data,
         }, lambda: None)
         payload = json.loads(decompress(b64decode(result["gzip"])))
@@ -43,6 +44,37 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.call("/api/publisher")["accounts"][0]["name"], "Canal")
         self.call("/api/link/start", {"url": "https://example.test/source.mp4"}, expected=422)
         self.assertTrue((self.root / "library" / "monseo" / "monseo.sqlite3").exists())
+
+    def test_linked_engine_uses_the_same_live_library_and_excludes_other_devices(self):
+        library = self.root / "library"
+        library.mkdir()
+        media = [{"id": f"{i:032x}", "kind": "clip" if i < 7 else "video"} for i in range(11)]
+        (library / "state.json").write_text(json.dumps(dict(media=media, jobs=[], posts=[], ideas=[], events=[])))
+        original = self.call("/api/state")
+        port = urlsplit(self.engine.origin).port
+        linked = ProductionWorkspace(self.root / "remote", library, port, "a" * 64)
+        self.addCleanup(linked.close)
+        linked.bind_local()
+        state = self.call("/api/state", engine=linked)
+        self.assertEqual(state["media"], original["media"])
+        self.assertEqual(sum(item["kind"] == "clip" for item in state["media"]), 7)
+        self.assertEqual(state["health"]["ffmpeg"], original["health"]["ffmpeg"])
+        self.assertEqual(state["health"]["clipper_pro"], original["health"]["clipper_pro"])
+        self.assertEqual(state["health"]["library"], "local")
+        self.assertIsNone(linked.child)
+
+        self.call("/api/idea", {"title": "Guion compartido", "script": "Prueba"}, engine=linked)
+        self.assertEqual(self.call("/api/state")["ideas"][0]["title"], "Guion compartido")
+        self.call("/api/asset_read", {"id": "../credentials", "kind": "media", "start": 0}, 422, linked)
+        self.call("/api/devices", expected=422, engine=linked)
+
+        other_device = ProductionWorkspace(self.root / "other", library, port, "b" * 64)
+        with self.assertRaisesRegex(RuntimeError, "otro equipo"):
+            other_device.bind_local()
+        self.call("/api/state", expected=503, engine=other_device)
+        wrong_library = ProductionWorkspace(self.root / "wrong", self.root, port, "a" * 64)
+        with self.assertRaisesRegex(RuntimeError, "biblioteca vinculada"):
+            wrong_library.bind_local()
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg requerido")
     def test_recording_transfer_and_byte_range(self):

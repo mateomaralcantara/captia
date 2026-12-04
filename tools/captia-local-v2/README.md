@@ -38,4 +38,14 @@ Con la migración de CONNECT aplicada en CAPTIA CLOUD, abre Producción con una 
 
 Copia a `inbox` del equipo los videos autorizados. Los nombres admiten letras ASCII, números, guiones o guiones bajos y las extensiones MP4, MOV, MKV o WebM. Las exportaciones aparecen en `exports` dentro del directorio del equipo. Los perfiles creados en CONNECT se guardan en el SQLite del mismo equipo. El diagnóstico comprueba herramientas instaladas y disponibilidad de Ollama. Los guiones requieren el modelo local `qwen3:1.7b`.
 
-El agente usa un directorio separado de la biblioteca de producción anterior. El arranque habitual mediante `INICIAR-CAPTIA.ps1` sigue disponible para grabación, WAB, edición completa y publicación desde el puesto local. Revoca la credencial desde Producción si el equipo se da de baja. Ejecuta `python -m unittest test_connect` para validar exportaciones reales, persistencia de perfiles y cancelación sobre un directorio temporal.
+### Vincular una biblioteca de CAPTIA LOCAL existente
+
+Deja CAPTIA LOCAL encendido. Detén únicamente `captia_connect.py` con `Ctrl+C` en su consola o detén la tarea que lo ejecuta. Actualiza el repositorio con `git pull --ff-only origin main` y vuelve a ejecutar el agente desde `tools/captia-local-v2`, con la misma variable `CAPTIA_CONNECT_TOKEN` y los mismos argumentos `--api` y `--workspace` que ya usabas (si aplican). Para la instalación estándar:
+
+```powershell
+python captia_connect.py --link-local (Resolve-Path .\data).Path --local-port 8766
+```
+
+Si el servidor local usa `CAPTIA_DATA` o `CAPTIA_PORT` personalizados, indica la carpeta y el puerto que usa esa instancia. El agente verifica que el servidor de loopback sirve esa carpeta y crea `.captia-connect-device`, que vincula la biblioteca a la credencial existente. Solo ese equipo puede usar ese vínculo. CAPTIA LOCAL conserva el control de sus archivos y bases; CONNECT reutiliza sus contratos mediante una lista de operaciones autorizadas. El modo sin `--link-local` mantiene su biblioteca aislada. Las tareas antiguas que usan `inbox` y `exports` conservan ese espacio dedicado.
+
+En CAPTIA CLOUD, abre Producción, selecciona el equipo y pulsa **Actualizar estado**. La consola debe indicar **Biblioteca local vinculada** y reflejar los medios, clips y motores de CAPTIA LOCAL. Para comprobar el agente con bibliotecas desechables, ejecuta `python -m unittest test_connect test_workspace`.

@@ -1,5 +1,6 @@
 """Private CAPTIA production engine for a CONNECT credential."""
 import gzip
+import hmac
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from base64 import b64decode, b64encode
 import re
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler
+from captia_harness import NoRedirect
 
 READ = {"/api/state", "/api/monseo/state", "/api/lab/catalog", "/api/publisher", "/api/harness"}
 WRITE = {
@@ -31,15 +33,57 @@ UPLOAD = {"/api/recorder/import", "/api/studio/asset", "/api/clipper-pro/brandin
 
 
 class ProductionWorkspace:
-    def __init__(self, workspace):
+    def __init__(self, workspace, local_library=None, local_port=8766, device_hash=None):
         self.workspace = workspace
+        self.local_library = local_library
+        self.local_origin = f"http://127.0.0.1:{local_port}"
+        self.device_hash = device_hash
         self.port_file = workspace / "engine.port"
         self.child = None
         self.origin = None
         self.token = None
-        self.opener = build_opener(ProxyHandler({}))
+        self.opener = build_opener(ProxyHandler({}), NoRedirect())
+
+    def local_session(self):
+        self.origin = self.local_origin
+        self.token = None
+        try:
+            code, state = self.request("/api/state", "GET", None)
+            if code != 200 or Path(state["health"]["data"]).resolve() != self.local_library:
+                raise ValueError("Biblioteca incorrecta")
+            token = state["token"]
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+                raise ValueError("Sesión incorrecta")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise RuntimeError("CAPTIA LOCAL no responde con la biblioteca vinculada. Comprueba que esté iniciado y revisa el puerto y la carpeta elegidos.") from error
+        self.token = token
+        return code, state
+
+    def bind_local(self):
+        binding = self.local_library / ".captia-connect-device"
+        if binding.exists() or binding.is_symlink():
+            self.verify_binding()
+            return
+        self.local_session()
+        try:
+            with binding.open("x", encoding="ascii") as file:
+                file.write(self.device_hash)
+        except FileExistsError:
+            self.verify_binding()
+
+    def verify_binding(self):
+        binding = self.local_library / ".captia-connect-device"
+        if binding.is_symlink() or not binding.is_file():
+            raise RuntimeError("La biblioteca local no está vinculada a este agente.")
+        with binding.open(encoding="ascii") as file:
+            if not hmac.compare_digest(file.read(65), self.device_hash):
+                raise RuntimeError("La biblioteca local ya está vinculada a otro equipo.")
 
     def start(self, heartbeat):
+        if self.local_library is not None:
+            self.verify_binding()
+            heartbeat()
+            return self.local_session()
         if self.child and self.child.poll() is None and self.origin:
             return
         self.port_file.unlink(missing_ok=True)
@@ -131,12 +175,17 @@ class ProductionWorkspace:
             return self.read_asset(args["data"], heartbeat)
         if not (method == "GET" and path in READ or method == "POST" and path in WRITE):
             return pack(422, {"error": "Operación sin contrato de CAPTIA CONNECT"})
-        self.start(heartbeat)
-        heartbeat()
-        code, data = self.request(path, method, args.get("data"))
+        try:
+            session = self.start(heartbeat)
+            heartbeat()
+            code, data = session if path == "/api/state" and session else self.request(path, method, args.get("data"))
+        except RuntimeError as error:
+            return pack(503, {"error": str(error)})
         if path == "/api/state":
-            data["token"] = "connect"
-            data.get("health", {}).pop("data", None)
+            if code == 200:
+                data["token"] = "connect"
+                data["health"].pop("data", None)
+                data["health"]["library"] = "local" if self.local_library is not None else "isolated"
         return pack(code, data)
 
     def read_asset(self, data, heartbeat):

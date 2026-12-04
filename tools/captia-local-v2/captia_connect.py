@@ -1,4 +1,4 @@
-"""Outbound CAPTIA CONNECT worker. Each credential has a dedicated media workspace."""
+"""Outbound CAPTIA CONNECT worker with an optional link to CAPTIA LOCAL."""
 import argparse
 import atexit
 import hashlib
@@ -80,11 +80,23 @@ def execute(workspace, job, poll, production=None):
     if operation == "workspace" and production is not None:
         return production.execute(data, heartbeat)
     if operation == "status":
+        if production is not None and production.local_library is not None:
+            _, state = production.start(heartbeat)
+            health = {key: state["health"][key] for key in ("ffmpeg", "adb", "scrcpy", "clipper_pro")}
+            return {**health, "ollama": status(), "media": len(state["media"]),
+                    "clips": sum(item.get("kind") == "clip" for item in state["media"])}
         return {"ffmpeg": bool(shutil.which("ffmpeg")), "ffprobe": bool(shutil.which("ffprobe")),
                 "adb": bool(shutil.which("adb")), "ollama": status(),
                 "sources": sorted(f.name for f in (workspace / "inbox").iterdir()
                                   if f.is_file() and not f.is_symlink() and valid_source(f.name))[:50]}
     if operation in ("profiles", "profile_create"):
+        if production is not None and production.local_library is not None:
+            production.start(heartbeat)
+            path = "/api/monseo/state" if operation == "profiles" else "/api/monseo/channel"
+            code, result = production.request(path, "GET" if operation == "profiles" else "POST", data)
+            if code != 200:
+                raise RuntimeError("MonSEO no completó la operación")
+            return {"profiles": result["channels"][:8]} if operation == "profiles" else result["result"]
         monseo = Engine(workspace, [], worker=False)
         if operation == "profile_create":
             return monseo.action("channel", data)
@@ -155,6 +167,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", default="https://captia-8uc5.vercel.app")
     parser.add_argument("--workspace", type=Path, default=Path(__file__).parent / "data" / "connect")
+    parser.add_argument("--link-local", type=Path, help="Carpeta de datos existente que sirve CAPTIA LOCAL")
+    parser.add_argument("--local-port", type=int, default=8766, help="Puerto de CAPTIA LOCAL en 127.0.0.1")
     parser.add_argument("--infer", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.infer:
@@ -163,12 +177,22 @@ def main():
     secret = os.environ.pop("CAPTIA_CONNECT_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
         parser.error("Configura CAPTIA_CONNECT_TOKEN con la credencial del equipo")
-    workspace = args.workspace.resolve() / hashlib.sha256(secret.encode()).hexdigest()[:24]
+    if not 1 <= args.local_port <= 65535:
+        parser.error("Puerto local inválido")
+    device_hash = hashlib.sha256(secret.encode()).hexdigest()
+    workspace = args.workspace.resolve() / device_hash[:24]
     for directory in ("inbox", "exports"):
         (workspace / directory).mkdir(parents=True, exist_ok=True)
     print(f"CAPTIA CONNECT · {workspace}", flush=True)
     poll = cloud_client(args.api, secret)
-    production = ProductionWorkspace(workspace)
+    production = ProductionWorkspace(workspace, args.link_local.resolve() if args.link_local else None,
+                                     args.local_port, device_hash)
+    if args.link_local:
+        try:
+            production.bind_local()
+        except (OSError, RuntimeError) as error:
+            parser.error(str(error))
+        print("Biblioteca de CAPTIA LOCAL vinculada.", flush=True)
     atexit.register(production.close)
     while True:
         try:
