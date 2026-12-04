@@ -303,7 +303,8 @@ test("producción conserva las interfaces originales sin exigir organización pa
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");
-      await page.getByLabel("Código local de Cinema Recorder").waitFor();
+      await page.getByText("Selecciona una organización y completa la autenticación requerida.").waitFor();
+      assert.equal(await page.getByLabel("Código local de Cinema Recorder").isVisible(), false);
       await page.evaluate(() => {
         const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         const cameras = ["Integrada", "USB", "OBS Virtual Camera", "Capturadora"];
