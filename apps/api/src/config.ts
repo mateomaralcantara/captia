@@ -26,6 +26,7 @@ const EnvSchema = z.object({
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(300),
   RATE_LIMIT_WRITES_PER_MINUTE: z.coerce.number().int().min(1).default(60),
+  CAPTIA_MFA_REQUIRED: z.enum(["true", "false"]).default("true"),
 });
 
 export type AppConfig = {
@@ -36,6 +37,7 @@ export type AppConfig = {
   supabase: { url: string; issuer: string; jwtSecret?: string; serviceRoleKey?: string; jwksUrl: string };
   webOrigins: string[];
   trustProxyHops: number;
+  mfaRequired: boolean;
   rateLimit: { perMinute: number; writesPerMinute: number };
   version: string;
 };
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     webOrigins: e.WEB_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean),
     trustProxyHops: e.TRUST_PROXY_HOPS,
+    mfaRequired: e.CAPTIA_MFA_REQUIRED === "true",
     rateLimit: { perMinute: e.RATE_LIMIT_PER_MINUTE, writesPerMinute: e.RATE_LIMIT_WRITES_PER_MINUTE },
     version: process.env.npm_package_version ?? "0.1.0",
   };

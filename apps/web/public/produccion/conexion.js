@@ -65,8 +65,9 @@
   window.fetch = async (input, options = {}) => {
     if (typeof input !== "string" || !input.startsWith("/api/")) return transport(input, options);
     if (notice) notice.textContent = "";
-    if (!org || context?.dataset.aal !== "aal2" || !selector?.value) {
-      const text = "Para esta operación se requiere una organización, MFA y un equipo autorizado.";
+    if (!org || context?.dataset.mfaBlocked !== "false" || !selector?.value) {
+      const text = context?.dataset.mfaBlocked === "true" ? "La política de CAPTIA exige verificar MFA." :
+        "Para esta operación se requiere una organización y un equipo autorizado.";
       if (notice) notice.textContent = text;
       return fail(text, 403);
     }

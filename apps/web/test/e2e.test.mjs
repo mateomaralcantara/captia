@@ -22,6 +22,7 @@ import { chromium } from "playwright";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
 const SECRET = "secreto-e2e-solo-para-pruebas-0123456789abcdef";
+const mfaRequired = process.env.CAPTIA_TEST_MFA_REQUIRED !== "false";
 
 function dbUrl() {
   const url = new URL(process.env.TEST_DATABASE_URL ?? "");
@@ -81,7 +82,7 @@ async function issue(account) {
     .sign(new TextEncoder().encode(SECRET));
   const refresh = randomUUID();
   refreshTokens.set(refresh, account);
-  return { access_token: token, refresh_token: refresh, expires_in: 3600, user: { id: account.id, email: account.email, factors: [] } };
+  return { access_token: token, refresh_token: refresh, expires_in: 3600, user: { id: account.id, email: account.email, factors: account.factors ?? [] } };
 }
 
 const fakeAuth = createServer(async (req, res) => {
@@ -116,7 +117,15 @@ const fakeAuth = createServer(async (req, res) => {
   }
   if (url.pathname === "/auth/v1/user") {
     const claims = decodeJwt(String(req.headers.authorization).replace("Bearer ", ""));
-    return send(200, { id: claims.sub, email: claims.email, factors: [] });
+    return send(200, { id: claims.sub, email: claims.email, factors: accounts.get(claims.email)?.factors ?? [] });
+  }
+  if (req.method === "DELETE" && url.pathname.startsWith("/auth/v1/factors/")) {
+    const claims = decodeJwt(String(req.headers.authorization).replace("Bearer ", ""));
+    const account = accounts.get(claims.email);
+    const factor = account?.factors?.find((f) => url.pathname.endsWith("/" + f.id));
+    if (!factor || (factor.status === "verified" && claims.aal !== "aal2")) return send(403, {});
+    account.factors = account.factors.filter((f) => f.id !== factor.id);
+    return send(200, { id: factor.id });
   }
   if (url.pathname === "/auth/v1/logout") return res.writeHead(204).end();
   return send(404, { error_code: "not_found" });
@@ -126,6 +135,7 @@ const fakeAuth = createServer(async (req, res) => {
 let db;
 let browser;
 let webUrl;
+let apiUrl;
 const users = {};
 
 async function account(label, aal) {
@@ -151,9 +161,11 @@ before(async () => {
   users.other = await account("otra-empresa", "aal2");
 
   const apiPort = await freePort();
+  apiUrl = `http://127.0.0.1:${apiPort}`;
   start("node", ["dist/src/main.js"], {
     NODE_ENV: "test", API_PORT: String(apiPort), DATABASE_URL: dbUrl(), DATABASE_SSL: "disable",
     SUPABASE_URL: authUrl, SUPABASE_JWT_SECRET: SECRET, WEB_ORIGINS: "http://127.0.0.1",
+    CAPTIA_MFA_REQUIRED: process.env.CAPTIA_TEST_MFA_REQUIRED ?? "true",
   }, path.join(root, "apps/api"));
   await waitFor(`http://127.0.0.1:${apiPort}/v1/health`);
 
@@ -230,6 +242,66 @@ test("producción conserva las interfaces originales sin exigir organización pa
   }
   await page.goto(`${webUrl}/equipos`);
   await page.getByRole("heading", { name: "Organización y membresía" }).waitFor();
+  await page.close();
+});
+
+test("la política del servidor controla aal1 en login, organizaciones y CONNECT", async () => {
+  const actor = { ...users.root, aal: "aal1", factors: [{ id: randomUUID(), factor_type: "totp", status: "verified" }] };
+  accounts.set(actor.email, actor);
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${webUrl}/login`);
+    await page.getByLabel("Correo").fill(actor.email);
+    await page.getByLabel("Contraseña").fill(actor.password);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await page.waitForURL(`${webUrl}${mfaRequired ? "/login/mfa" : "/produccion/control"}`);
+  } finally {
+    await page.close();
+    accounts.set(actor.email, users.root);
+  }
+  const { access_token: token } = await issue(actor);
+  const call = (route, data) => fetch(apiUrl + route, {
+    method: data ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  const me = await (await call("/v1/me")).json();
+  assert.equal(me.aal, "aal1");
+  assert.equal(me.mfaRequiredForAdmins, mfaRequired);
+  const response = await call("/v1/organizations", {
+    name: "Producción MFA", slug: `produccion-mfa-${randomUUID().slice(0, 8)}`, addCreatorAsMember: true,
+  });
+  if (mfaRequired) {
+    assert.equal((await response.json()).code, "mfa_required");
+    const id = (await db.query("select gen_random_uuid() as id")).rows[0].id;
+    assert.equal((await (await call(`/v1/organizations/${id}/connect/jobs/${id}`)).json()).code, "mfa_required");
+    return;
+  }
+  assert.equal(response.status, 201);
+  const payload = await response.json();
+  const endpoint = `/v1/organizations/${payload.id}/connect`;
+  const registered = await call(endpoint, { action: "register", name: "Equipo de prueba" });
+  assert.equal(registered.status, 201);
+  const { deviceId } = await registered.json();
+  const queued = await call(endpoint, { action: "enqueue", operation: "workspace", endpoint: "/api/state", method: "GET", device: deviceId });
+  assert.equal(queued.status, 201);
+  const { jobId } = await queued.json();
+  assert.equal((await (await call(`${endpoint}/jobs/${jobId}`)).json()).status, "queued");
+  const other = await issue(users.other);
+  const forbidden = await fetch(apiUrl + endpoint + "/jobs/" + jobId, { headers: { Authorization: "Bearer " + other.access_token } });
+  assert.equal(forbidden.status, 404);
+});
+
+test("la cancelación TOTP borra solo los registros pendientes de la cuenta", async () => {
+  const pending = { id: randomUUID(), factor_type: "totp", status: "unverified" };
+  const nonTotp = { id: randomUUID(), factor_type: "phone", status: "unverified" };
+  users.noMfa.factors = [pending, nonTotp];
+  const page = await browser.newPage();
+  await login(page, users.noMfa);
+  await page.goto(`${webUrl}/seguridad`);
+  await page.getByRole("button", { name: "Cancelar TOTP" }).click();
+  await page.getByRole("button", { name: "Cancelar TOTP" }).waitFor({ state: "detached" });
+  assert.deepEqual(users.noMfa.factors, [nonTotp]);
   await page.close();
 });
 
@@ -313,9 +385,10 @@ test("sin MFA (aal1) el panel muestra que la acción exige verificación en dos 
   const page = await browser.newPage();
   await login(page, users.noMfa);
   await page.goto(`${webUrl}/clientes/${org.id}`);
-  await page.getByLabel("Correo").fill(users.other.email);
+  await page.getByLabel("Correo").fill(users.member.email);
   await page.getByRole("button", { name: "Añadir miembro" }).click();
-  await page.getByText("Esta acción requiere verificación en dos pasos").waitFor();
+  if (mfaRequired) await page.getByText("Esta acción requiere verificación en dos pasos").waitFor();
+  else await page.getByRole("row", { name: new RegExp(users.member.email) }).waitFor();
   await page.close();
 });
 

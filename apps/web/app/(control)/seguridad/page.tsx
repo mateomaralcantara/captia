@@ -14,6 +14,7 @@ export default async function SecurityPage() {
     ? await gotrue<{ factors?: Factor[] }>("/user", { token }).then((u) => u.factors ?? []).catch(() => [])
     : [];
   const verified = factors.some((f) => f.factor_type === "totp" && f.status === "verified");
+  const pending = factors.some((f) => f.factor_type === "totp" && f.status === "unverified");
 
   return (
     <>
@@ -26,11 +27,14 @@ export default async function SecurityPage() {
         {me.aal === "aal2" ? (
           <InfoNote>{t.security.mfaOn}</InfoNote>
         ) : verified ? (
-          <InfoNote>{t.security.mfaEnrolled}</InfoNote>
+          <>
+            <InfoNote>{t.security.mfaEnrolled}</InfoNote>
+            {pending && <EnrollMfa t={t} pending allowEnrollment={false} />}
+          </>
         ) : (
           <>
             <p className="text-sm text-amber-700 dark:text-amber-300">{t.security.mfaOff}</p>
-            <EnrollMfa t={t} />
+            <EnrollMfa t={t} pending={pending} />
           </>
         )}
       </section>

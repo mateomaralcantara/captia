@@ -6,6 +6,7 @@ import {
   addMemberAction,
   createOrganizationAction,
   enrollStartAction,
+  cancelPendingTotpAction,
   enrollVerifyAction,
   loginAction,
   mfaVerifyAction,
@@ -111,17 +112,34 @@ export function MfaForm({ t }: { t: Dictionary }) {
   );
 }
 
-export function EnrollMfa({ t }: { t: Dictionary }) {
+export function EnrollMfa({ t, pending = false, allowEnrollment = true }: {
+  t: Dictionary; pending?: boolean; allowEnrollment?: boolean;
+}) {
   const [factor, setFactor] = useState<Record<string, string> | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [state, action] = useActionState(enrollVerifyAction, initial);
+  const [cancelled, setCancelled] = useState(false);
+  const cancel = (
+    <button type="button" className="btn-secondary" onClick={async () => {
+      const result = await cancelPendingTotpAction();
+      if (result.ok) {
+        setFactor(null);
+        setCancelled(true);
+        setStartError(null);
+      } else {
+        setStartError(result.error ?? "generic");
+      }
+    }}>
+      {t.common.cancel} TOTP
+    </button>
+  );
 
   if (state.ok) return <p className="text-sm text-emerald-700 dark:text-emerald-300">{t.security.mfaOn}</p>;
   if (!factor) {
     return (
       <div className="space-y-3">
         {startError ? <ErrorNote message={errorMessage(t, startError)} /> : null}
-        <button
+        {allowEnrollment && <button
           type="button"
           className="btn"
           onClick={async () => {
@@ -131,7 +149,8 @@ export function EnrollMfa({ t }: { t: Dictionary }) {
           }}
         >
           {t.security.enroll}
-        </button>
+        </button>}
+        {pending && !cancelled ? cancel : null}
       </div>
     );
   }
@@ -151,6 +170,8 @@ export function EnrollMfa({ t }: { t: Dictionary }) {
         <input className="input" id="enroll-code" name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required />
       </div>
       <Submit>{t.login.verify}</Submit>
+      {startError ? <ErrorNote message={errorMessage(t, startError)} /> : null}
+      {cancel}
     </form>
   );
 }

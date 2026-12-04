@@ -74,9 +74,9 @@ export class ConnectController {
   @Get("organizations/:org/connect/jobs/:job")
   async workspaceResult(@Req() req: AuthedRequest, @Param("org") org: string, @Param("job") job: string) {
     const auth = authOf(req);
-    if (auth.claims.aal !== "aal2") throw new ProblemError("mfa_required");
     return this.database.asUser(auth, async (db) => {
       await db.query("reset role");
+      await db.query("select core.assert_admin_mfa()");
       const { rows } = await db.query(
         `select j.id, j.device_id, j.status, j.result, j.input->>'endpoint' as endpoint from captia_connect.jobs j
            join captia_connect.devices d on d.id = j.device_id and not d.revoked

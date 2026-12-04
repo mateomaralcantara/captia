@@ -15,8 +15,10 @@ export type Db = Pick<pg.PoolClient, "query">;
 export class DatabaseService implements OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
   readonly pool: pg.Pool;
+  private readonly mfaRequired: boolean;
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
+    this.mfaRequired = config.mfaRequired;
     const ssl =
       config.database.ssl === "disable"
         ? false
@@ -38,6 +40,7 @@ export class DatabaseService implements OnModuleDestroy {
     try {
       await client.query("begin");
       await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(auth.claims)]);
+      await client.query("select set_config('captia.mfa_required', $1, true)", [String(this.mfaRequired)]);
       await client.query("set local role authenticated");
       const result = await fn(client);
       await client.query("commit");

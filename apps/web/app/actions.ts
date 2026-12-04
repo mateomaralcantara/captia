@@ -43,7 +43,10 @@ export async function loginAction(_prev: ActionState, form: FormData): Promise<A
   setSessionCookies(writer(store), session);
 
   const hasVerifiedFactor = (session.user?.factors ?? []).some((f) => f.status === "verified");
-  if (hasVerifiedFactor && decodeClaims(session.access_token)?.aal !== "aal2") redirect("/login/mfa");
+  if (hasVerifiedFactor && decodeClaims(session.access_token)?.aal !== "aal2") {
+    const required = await api().then((client) => client.me()).then((me) => me.mfaRequiredForAdmins).catch(() => true);
+    if (required) redirect("/login/mfa");
+  }
   redirect("/");
 }
 
@@ -139,6 +142,27 @@ export async function enrollStartAction(): Promise<ActionState> {
     return { ok: true, data: { factorId: factor.id, qr: factor.totp.qr_code, secret: factor.totp.secret } };
   } catch (error) {
     return { error: error instanceof AuthError && error.reason === "not_configured" ? "not_configured" : "generic" };
+  }
+}
+
+export async function cancelPendingTotpAction(): Promise<ActionState> {
+  const token = (await cookies()).get(ACCESS_COOKIE)?.value;
+  if (!token) redirect("/login");
+  // An aal1 token cannot unenroll a verified factor in GoTrue, even if the
+  // factor is verified in another tab between the read and the delete.
+  if (decodeClaims(token)?.aal !== "aal1") return { error: "generic" };
+  try {
+    const user = await gotrue<{ factors?: Factor[] }>("/user", { token });
+    for (const factor of user.factors ?? []) {
+      if (factor.factor_type === "totp" && factor.status === "unverified") {
+        await gotrue(`/factors/${encodeURIComponent(factor.id)}`, { method: "DELETE", token });
+      }
+    }
+    revalidatePath("/seguridad");
+    revalidatePath("/equipos");
+    return { ok: true };
+  } catch {
+    return { error: "generic" };
   }
 }
 

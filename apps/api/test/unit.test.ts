@@ -80,6 +80,9 @@ test("traduce errores SQL de CAPTIA a errores HTTP y oculta los desconocidos", (
 test("la configuración exige DATABASE_URL y SUPABASE_URL y deriva emisor y JWKS", () => {
   assert.throws(() => loadConfig({}), /DATABASE_URL/);
   const c = loadConfig({ DATABASE_URL: "postgres://x", SUPABASE_URL: "https://abc.supabase.co/" });
+  assert.equal(c.mfaRequired, true);
+  assert.equal(loadConfig({ DATABASE_URL: "postgres://x", SUPABASE_URL: "https://abc.supabase.co", CAPTIA_MFA_REQUIRED: "false" }).mfaRequired, false);
+  assert.throws(() => loadConfig({ DATABASE_URL: "postgres://x", SUPABASE_URL: "https://abc.supabase.co", CAPTIA_MFA_REQUIRED: "0" }), /CAPTIA_MFA_REQUIRED/);
   assert.equal(c.supabase.issuer, "https://abc.supabase.co/auth/v1");
   assert.equal(c.supabase.jwksUrl, "https://abc.supabase.co/auth/v1/.well-known/jwks.json");
   assert.equal(c.supabase.serviceRoleKey, undefined);

@@ -108,7 +108,7 @@ export function buildOpenApiDocument(config: Pick<AppConfig, "version">) {
       version: config.version,
       description:
         "API del plano de control de CAPTIA OS. Autenticación con el token de acceso de Supabase Auth " +
-        "(Authorization: Bearer). Las acciones administrativas exigen una sesión con MFA (aal2).",
+        "(Authorization: Bearer). Las acciones protegidas exigen MFA (aal2) cuando la política del servidor está activa.",
     },
     servers: [{ url: "/" }],
     security: [{ bearer: [] }],

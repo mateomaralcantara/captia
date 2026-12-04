@@ -36,18 +36,19 @@ export async function GET(_request: Request, { params }: { params: Promise<{ mod
   if (!Object.hasOwn(productionModules, module)) return new Response("Módulo desconocido", { status: 404 });
   const me = await currentUser();
   const org = await activeOrganizationId(me);
+  const canOperate = !me.mfaRequiredForAdmins || me.aal === "aal2";
   const [source, connect] = await Promise.all([
     files[module]!(),
-    org && me.aal === "aal2" ? connectRequest(org).catch(() => null) as Promise<ConnectState | null> : null,
+    org && canOperate ? connectRequest(org).catch(() => null) as Promise<ConnectState | null> : null,
   ]);
   const devices = connect?.devices ?? [];
   const navigation = Object.entries(productionModules).map(([key, entry]) =>
     `<a href="/produccion/${key}"${key === module ? ' aria-current="page"' : ""}>${escape(entry.label)}</a>`).join("");
-  const disabled = org && me.aal === "aal2" && devices.length ? "" :
+  const disabled = org && canOperate && devices.length ? "" :
     '<a href="/equipos">Configurar organización, MFA y equipo</a>';
   const toolbar = `<nav id="captia-cloud-nav" aria-label="Producción CAPTIA">${navigation}
     <a href="/equipos">Equipos y resultados</a><a href="/administracion">Administración</a>
-    </nav><div id="captia-cloud-context" data-org="${escape(org ?? "")}" data-aal="${escape(me.aal)}">
+    </nav><div id="captia-cloud-context" data-org="${escape(org ?? "")}" data-mfa-blocked="${!canOperate}">
     ${devices.length ? `<label for="captia-cloud-device">Equipo</label>
       <select id="captia-cloud-device">${devices.map((d) => `<option value="${escape(d.id)}">${escape(d.name)}</option>`).join("")}</select>` : disabled}
     <span id="captia-cloud-notice" role="status"></span>
