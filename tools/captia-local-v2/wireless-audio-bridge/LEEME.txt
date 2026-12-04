@@ -12,7 +12,7 @@ Cinema Recorder Cloud con teléfonos en la LAN
 1. En la computadora que ejecuta WAB, abre Cinema Recorder Cloud en su propia pestaña HTTPS. Anota su origen exacto (esquema y dominio, sin ruta ni barra final). En Fuentes, pulsa Detectar dispositivos y autoriza cámara y micrófono. Elige la entrada de cada cámara y del micrófono antes de activarlos. Usa el control «Añadir entrada de audio» del mezclador para agregar otra entrada física.
 2. Si WAB ya está iniciado, detén únicamente ese proceso. Deja CAPTIA LOCAL, CAPTIA CONNECT y Ollama activos. Desde tools\captia-local-v2, inicia la instancia WAB existente con este comando, sustituyendo el origen si accedes por otro dominio:
 
-   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\wireless-audio-bridge\INICIAR-WAB.ps1 -CloudOrigin https://captia.vercel.app
+   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\wireless-audio-bridge\INICIAR-WAB.ps1 -CloudOrigin https://captia-five.vercel.app
 
    El script solicita el adaptador cuando corresponda. Usa el Wi-Fi o Ethernet compartido con los teléfonos. WAB muestra el certificado público local y un código para autorizar Cinema Recorder que cambia al reiniciar el servicio. Introduce ese código solo en la página del origen que autorizaste.
 3. En Wireless Microphone Studio, escribe el código de la consola y pulsa «Conectar con WAB local». En Chrome o Edge, concede al sitio el acceso a aplicaciones de este dispositivo o a la red local cuando el navegador lo solicite. Si el navegador o su política bloquea loopback, abre Cinema Recorder Local en http://127.0.0.1:8766/recorder-pro. Cierra la otra pestaña receptora si WAB indica que ya hay una activa.

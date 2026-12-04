@@ -1,5 +1,6 @@
 ﻿'use strict';
 
+/* global mediaApi, captureError */
 let mixBus, mixGain, mixCompressor, mixAnalyser, mixMonitorBus;
 
 function ensureAudio() {

@@ -1,4 +1,5 @@
 // Isolated HTTPS fixture for the browser-to-loopback Cloud contract. Devices are simulated.
+/* global document, videos, rec, recorded */
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
