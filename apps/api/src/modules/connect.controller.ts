@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { Body, Controller, Get, Headers, Inject, Param, Post, Req } from "@nestjs/common";
 import { authOf, Public, type AuthedRequest } from "../auth/auth.guard.js";
 import { ProblemError } from "../common/problem.js";
@@ -10,6 +11,27 @@ const hash = (secret: string) => createHash("sha256").update(secret).digest("hex
 function identifier(value: unknown): string {
   if (typeof value !== "string" || !uuid.test(value)) throw new ProblemError("validation_failed");
   return value;
+}
+
+function workspaceSummary(endpoint: string | undefined, result: Record<string, unknown>) {
+  const { gzip } = result;
+  const http = typeof result.http === "number" ? result.http : undefined;
+  const message = typeof result.message === "string" ? result.message.slice(0, 300) : undefined;
+  if (typeof gzip !== "string" || endpoint === "/api/asset_read") return { http, message };
+  try {
+    const body = JSON.parse(gunzipSync(Buffer.from(gzip, "base64"), { maxOutputLength: 4 * 1024 * 1024 }).toString("utf8"));
+    if (typeof body.error === "string") return { http, message: body.error.slice(0, 300) };
+    if (endpoint === "/api/state" && Array.isArray(body.media)) {
+      return { http, message: `${body.media.length} medios · ${body.media.filter((item: { kind?: string }) => item?.kind === "clip").length} clips` };
+    }
+    if (typeof body.received === "number") return { http, message: `${body.received} bytes recibidos` };
+    if (typeof body.result?.id === "string" && /^[0-9a-f-]{16,36}$/i.test(body.result.id)) {
+      return { http, message: `Registro ${body.result.id}` };
+    }
+  } catch {
+    return { http, message: "El resultado del equipo no se pudo leer." };
+  }
+  return { http, message };
 }
 
 function jobInput(body: Record<string, unknown>) {
@@ -56,13 +78,46 @@ function jobInput(body: Record<string, unknown>) {
 export class ConnectController {
   constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
 
-  private user(request: AuthedRequest, org: string, action: string, device?: string, job?: string, payload = {}) {
+  private user(request: AuthedRequest, org: string, action: string, device?: string, job?: string,
+    payload: Record<string, unknown> = {}) {
     return this.database.asUser(authOf(request), async (db) => {
       // This RPC is backend-only. The SQL function checks the original JWT claims and ownership.
       await db.query("reset role");
+      const orgId = identifier(org);
+      const input = payload.input as { endpoint?: string; method?: string } | undefined;
+      if (action === "enqueue" && payload.operation === "workspace" &&
+          input?.endpoint === "/api/state" && input.method === "GET") {
+        await db.query("select core.assert_org_permission($1, 'organization.read'), core.assert_admin_mfa()", [orgId]);
+        const { rows: owned } = await db.query(`select d.id from captia_connect.devices d
+          join core.organizations o on o.id = d.organization_id and o.status = 'active'
+          join core.organization_members m on m.organization_id = o.id and m.user_id = d.owner_id and m.status = 'active'
+          join core.role_permissions r on r.role_id = m.role_id and r.permission_key = 'production.operate'
+          where d.organization_id = $1 and d.id = $2 and d.owner_id = auth.uid() and not d.revoked for update of d`, [orgId, device]);
+        if (owned.length) {
+          const { rows: pending } = await db.query(`select id from captia_connect.jobs
+            where device_id = $1 and operation = 'workspace' and input->>'endpoint' = '/api/state'
+              and input->>'method' = 'GET' and (status = 'queued' or status = 'running' and lease_until >= now())
+            order by created_at, id limit 1`, [device]);
+          if (pending.length) return { deviceId: device, jobId: pending[0].id };
+        }
+      }
       const { rows } = await db.query("select core.production_connect($1,$2,$3,$4,$5) as data",
-        [identifier(org), action, device ?? null, job ?? null, payload]);
-      return rows[0].data;
+        [orgId, action, device ?? null, job ?? null, payload]);
+      const data = rows[0].data;
+      if (action !== "list" || !data.jobs.length) return data;
+      const { rows: details } = await db.query(`select j.id, d.name as device_name,
+        j.input->>'endpoint' as endpoint, j.input->>'method' as method
+        from captia_connect.jobs j join captia_connect.devices d on d.id = j.device_id
+        where d.organization_id = $1 and d.owner_id = auth.uid() and j.id = any($2::uuid[])`,
+      [orgId, data.jobs.map((entry: { id: string }) => entry.id)]);
+      const jobs = new Map(details.map(({ id, ...detail }) => [id, detail]));
+      return { ...data, jobs: data.jobs.map((entry: { id: string; operation: string; result: Record<string, unknown> | null }) => {
+        const { result, ...job } = entry;
+        const { started_at, finished_at, ...summary } = result ?? {};
+        const detail = jobs.get(job.id);
+        return { ...job, ...detail, started_at, finished_at, result: !result ? null :
+          entry.operation === "workspace" ? workspaceSummary(detail?.endpoint, summary) : summary };
+      }) };
     });
   }
 
@@ -89,7 +144,7 @@ export class ConnectController {
       if (!rows[0]) throw new ProblemError("not_found");
       const { id, endpoint, ...result } = rows[0];
       if (endpoint === "/api/asset_read" && result.status === "done") {
-        await db.query("update captia_connect.jobs set result = null where id = $1", [id]);
+        await db.query("update captia_connect.jobs set result = result - 'gzip' where id = $1", [id]);
       }
       return result;
     });
@@ -137,7 +192,8 @@ export class ConnectController {
       await db.query("update captia_connect.devices set last_seen = now() where id = $1", [device]);
       await db.query(`update captia_connect.jobs
         set status = case when status = 'cancelling' then 'cancelled' else 'failed' end,
-            result = '{"message":"Se perdió la conexión con el equipo."}', lease_until = null
+            result = jsonb_build_object('message', 'Se perdió la conexión con el equipo.',
+              'started_at', result->'started_at', 'finished_at', lease_until), lease_until = null
         where device_id = $1 and status in ('running', 'cancelling') and lease_until < now()`, [device]);
 
       let response;
@@ -152,7 +208,9 @@ export class ConnectController {
         const { rows: updated } = await db.query(`update captia_connect.jobs set
           status = case when $3::text is null then status when status = 'cancelling' then 'cancelled' else $3 end,
           progress = case when status = 'cancelling' then progress else greatest(progress, $4) end,
-          result = case when status = 'cancelling' then null else $5::jsonb end,
+          result = case when $3::text is null then result else
+            (case when status = 'cancelling' then '{}'::jsonb else $5::jsonb end)
+            || jsonb_build_object('started_at', result->'started_at', 'finished_at', now()) end,
           lease_until = case when $3::text is null then now() + interval '45 seconds' end
           where id = $1 and device_id = $2 and status in ('running', 'cancelling') returning status`,
           [job, device, terminal ? body.status : null, progress, terminal ? JSON.stringify(body.result) : null]);
@@ -163,6 +221,7 @@ export class ConnectController {
         }
       } else {
         const { rows: claimed } = await db.query(`update captia_connect.jobs set status = 'running',
+          result = jsonb_build_object('started_at', now()),
           lease_until = now() + interval '45 seconds'
           where id = (select id from captia_connect.jobs where device_id = $1 and status = 'queued'
             order by created_at, id limit 1)

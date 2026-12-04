@@ -19,6 +19,36 @@ const labels: Record<string, string> = {
   cancelled: "Cancelada", failed: "Fallida", done: "Completada",
 };
 
+const modules: Record<string, string> = {
+  state: "Centro de operaciones", render: "CAPTIA Studio", idea: "Creator",
+  upload: "Biblioteca multimedia", asset_read: "Biblioteca multimedia",
+  transfer: "Transferencias", clipper: "Clipper", "clipper-pro": "Clipper PRO",
+  studio: "Supra Studio", lab: "Video & Audio Lab", harness: "Harness Central",
+  monseo: "MonSEO", publisher: "Publisher Harness",
+};
+
+const actions: Record<string, string> = {
+  state: "Consultar estado", render: "Enviar a render", idea: "Guardar guion",
+  upload: "Importar medio", asset_read: "Leer archivo", transfer: "Transferir archivo",
+  clipper: "Generar lote de clips", catalog: "Consultar catálogo", save: "Guardar proyecto",
+  export: "Exportar proyecto", cancel: "Cancelar trabajo", run: "Iniciar trabajo",
+  review: "Revisar resultado", import: "Importar resultados", channel: "Guardar perfil",
+  source: "Guardar fuente", opportunity: "Guardar oportunidad", metric: "Registrar métrica",
+  experiment: "Guardar experimento", memory: "Guardar memoria", enqueue: "Encolar trabajo",
+  stop: "Detener agente", retry: "Reintentar trabajo", account: "Guardar cuenta",
+  disable: "Deshabilitar cuenta", campaign: "Crear campaña", edit: "Editar campaña",
+  approve: "Aprobar campaña", pause: "Pausar campaña", manual_done: "Confirmar publicación manual",
+  metrics: "Consultar métricas",
+};
+
+function operationName(job: ConnectState["jobs"][number]) {
+  if (job.operation !== "workspace") return operations[job.operation] ?? job.operation;
+  if (!job.endpoint) return "CAPTIA CONNECT · Operación sin detalle registrado";
+  const [, , module = "CAPTIA CONNECT", action] = job.endpoint.split("/");
+  const name = module === "publisher" && !action ? "Consultar publicaciones" : actions[action ?? module];
+  return `${modules[module] ?? module} · ${name ?? `${job.method ?? ""} ${job.endpoint}`}`;
+}
+
 function Command({ org, children }: { org: string; children: (pending: boolean) => ReactNode }) {
   const [reply, action, pending] = useActionState(connectAction.bind(null, org), {});
   return (
@@ -71,19 +101,31 @@ export function ProductionConnect({ org, data }: { org: string; data: ConnectSta
           <button type="button" onClick={() => router.refresh()} className="btn">Actualizar</button>
         </div>
         {data.jobs.length === 0 && <p>Todavía no hay tareas.</p>}
-        {data.jobs.map((job) => (
-          <article key={job.id} className="space-y-2 border-t border-slate-700 pt-3">
-            <h3 className="font-medium">{operations[job.operation] ?? "Operación de producción"}</h3>
-            <p className="text-sm">{labels[job.status]} · {job.progress}%</p>
-            {job.result != null && job.operation !== "workspace" && <pre className="whitespace-pre-wrap break-words rounded bg-slate-950 p-3 text-sm">{JSON.stringify(job.result, null, 2)}</pre>}
-            {["queued", "running"].includes(job.status) && <Command org={org}>{(pending) => <>
-              <input type="hidden" name="action" value="cancel" />
-              <input type="hidden" name="device" value={job.device_id} />
-              <input type="hidden" name="job" value={job.id} />
-              <button disabled={pending} className="btn">Cancelar tarea</button>
-            </>}</Command>}
-          </article>
-        ))}
+        {data.jobs.map((job) => {
+          const http = job.result?.http;
+          const status = job.status === "done" && typeof http === "number" && http >= 400 ? "failed" : job.status;
+          const duration = job.started_at && job.finished_at
+            ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
+          return (
+            <article key={job.id} className="space-y-2 border-t border-slate-700 pt-3">
+              <h3 className="font-medium">{operationName(job)}</h3>
+              <p className="text-sm">{job.device_name ?? data.devices.find((device) => device.id === job.device_id)?.name ?? job.device_id}
+                {" · "}<time dateTime={job.created_at}>{new Date(job.created_at).toISOString()}</time>
+                {duration !== null ? ` · ${duration.toFixed(1)} s en CONNECT` : " · Duración sin registrar"}</p>
+              <p className="text-sm">{labels[status]}{status !== "failed" && ` · ${job.progress}%`}</p>
+              {job.operation === "workspace" && (job.result?.message || http !== undefined) && (
+                <p className="text-sm">{job.result?.message ?? `Resultado del equipo: HTTP ${http}`}</p>
+              )}
+              {job.result != null && job.operation !== "workspace" && <pre className="whitespace-pre-wrap break-words rounded bg-slate-950 p-3 text-sm">{JSON.stringify(job.result, null, 2)}</pre>}
+              {["queued", "running"].includes(job.status) && <Command org={org}>{(pending) => <>
+                <input type="hidden" name="action" value="cancel" />
+                <input type="hidden" name="device" value={job.device_id} />
+                <input type="hidden" name="job" value={job.id} />
+                <button disabled={pending} className="btn">Cancelar tarea</button>
+              </>}</Command>}
+            </article>
+          );
+        })}
       </section>
     </div>
   );

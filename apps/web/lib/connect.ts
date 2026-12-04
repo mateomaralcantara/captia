@@ -3,7 +3,20 @@ import { accessToken, apiBaseUrl } from "./server";
 
 export type ConnectState = {
   devices: { id: string; name: string; last_seen: string | null }[];
-  jobs: { id: string; device_id: string; operation: string; status: string; progress: number; result: unknown }[];
+  jobs: {
+    id: string;
+    device_id: string;
+    device_name?: string;
+    operation: string;
+    endpoint?: string;
+    method?: string;
+    status: string;
+    progress: number;
+    created_at: string;
+    started_at?: string | null;
+    finished_at?: string | null;
+    result: { http?: number; message?: string; [key: string]: unknown } | null;
+  }[];
 };
 
 export async function connectRequest(org: string, body?: Record<string, unknown>, job?: string) {

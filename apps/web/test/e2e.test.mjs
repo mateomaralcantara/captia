@@ -15,6 +15,7 @@ import net from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { SignJWT, decodeJwt } from "jose";
 import pg from "pg";
 import { chromium } from "playwright";
@@ -203,6 +204,81 @@ async function login(page, acc) {
   await page.getByRole("button", { name: "Entrar" }).click();
   await page.waitForURL(`${webUrl}/produccion/control`);
 }
+
+test("Actualizar estado consulta el equipo y comparte la misma tarea entre solicitudes duplicadas", async () => {
+  const operator = await account("connect-refresh", "aal2");
+  const org = (await db.query("insert into core.organizations (name, slug) values ($1, $2) returning id",
+    ["Biblioteca de prueba", `connect-${randomUUID()}`])).rows[0].id;
+  await db.query(`insert into core.organization_members (organization_id, user_id, role_id)
+    select $1, $2, id from core.organization_roles where key = 'operator' and organization_id is null`,
+  [org, operator.id]);
+  const endpoint = `${apiUrl}/v1/organizations/${org}/connect`;
+  const { access_token } = await issue(operator);
+  const call = (url, token, body) => fetch(url, {
+    method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  const registered = await call(endpoint, access_token, { action: "register", name: "Equipo E2E" });
+  assert.equal(registered.status, 201);
+  const { deviceId, secret } = await registered.json();
+  const poll = (body) => call(`${apiUrl}/v1/connect/poll`, secret, body);
+  const enqueue = { action: "enqueue", device: deviceId, operation: "workspace", endpoint: "/api/state", method: "GET" };
+  const status = (http, body) => ({ http, gzip: gzipSync(JSON.stringify(body)).toString("base64") });
+  const library = {
+    media: Array.from({ length: 11 }, (_, i) => ({ kind: i < 7 ? "clip" : "video" })),
+    jobs: [], posts: [], ideas: [], events: [], health: { library: "local", ffmpeg: true, clipper_pro: true },
+  };
+  const page = await browser.newPage();
+  try {
+    const firstRequest = page.waitForResponse((response) => response.url().endsWith("/api/production") &&
+      response.request().postDataJSON()?.endpoint === "/api/state");
+    await login(page, operator);
+    const { job: initialJob } = await (await firstRequest).json();
+    const claimed = await (await poll({})).json();
+    assert.equal(claimed.job.id, initialJob);
+    await poll({ job: initialJob, status: "done", progress: 100, result: status(200, library) });
+    await page.getByText("Biblioteca local vinculada").waitFor();
+
+    const button = page.getByRole("button", { name: "Actualizar estado" });
+    const submission = page.waitForResponse((response) => response.url().endsWith("/api/production") &&
+      response.request().postDataJSON()?.endpoint === "/api/state");
+    await button.click();
+    await page.getByRole("button", { name: "Actualizando…", exact: true }).waitFor();
+    const { job } = await (await submission).json();
+    const duplicates = await Promise.all([call(endpoint, access_token, enqueue), call(endpoint, access_token, enqueue)]);
+    for (const response of duplicates) assert.equal((await response.json()).jobId, job);
+    const outsider = await issue(users.other);
+    assert.equal((await call(`${endpoint}/jobs/${job}`, outsider.access_token)).status, 404);
+    assert.ok([403, 404].includes((await call(endpoint, outsider.access_token, enqueue)).status));
+    assert.equal((await (await poll({})).json()).job.id, job);
+    assert.equal((await poll({ job, progress: 10 })).status, 201);
+    assert.equal((await poll({ job, status: "done", progress: 100, result: status(200, library) })).status, 201);
+    await page.getByText("Estado actualizado correctamente.").waitFor();
+    await page.locator("#last-refresh[datetime]").waitFor({ state: "visible" });
+    assert.deepEqual((await page.locator(".kpi").allTextContents()).slice(0, 2), ["11", "7"]);
+    assert.equal(await page.getByRole("row", { name: "FFmpeg / FFprobe Disponible" }).count(), 1);
+
+    const history = await (await call(endpoint, access_token)).json();
+    const completed = history.jobs.find((entry) => entry.id === job);
+    assert.equal(completed.device_name, "Equipo E2E");
+    assert.equal(completed.endpoint, "/api/state");
+    assert.ok(Date.parse(completed.finished_at) >= Date.parse(completed.started_at));
+    assert.equal(completed.result.message, "11 medios · 7 clips");
+    assert.equal(completed.result.gzip, undefined);
+
+    const errorRequest = page.waitForResponse((response) => response.url().endsWith("/api/production") &&
+      response.request().postDataJSON()?.endpoint === "/api/state");
+    await button.click();
+    const { job: failedJob } = await (await errorRequest).json();
+    assert.equal((await (await poll({})).json()).job.id, failedJob);
+    const error = "CAPTIA LOCAL no responde con la biblioteca vinculada.";
+    await poll({ job: failedJob, status: "done", progress: 100, result: status(503, { error }) });
+    await page.getByText(error, { exact: true }).waitFor();
+    assert.equal(await page.locator(".kpi").count(), 0);
+  } finally {
+    await page.close();
+  }
+});
 
 test("producción conserva las interfaces originales sin exigir organización para navegar", async () => {
   const page = await browser.newPage();
