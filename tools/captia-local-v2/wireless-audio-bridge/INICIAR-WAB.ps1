@@ -23,5 +23,10 @@ if ($IP -notin $Addresses.IPAddress) { throw 'La IP no pertenece a un adaptador 
 if ($LASTEXITCODE -ne 0) { throw 'El Python seleccionado requiere qrcode y cryptography para WAB.' }
 $WabArgs = @('--ip', $IP)
 if ($Hostname) { $WabArgs += @('--hostname', $Hostname) }
-if ($CloudOrigin) { $WabArgs += @('--cloud-origin', $CloudOrigin) }
+if ($CloudOrigin) {
+    foreach ($Origin in $CloudOrigin.Split(',')) {
+        $WabArgs += @('--cloud-origin', $Origin.Trim())
+    }
+}
 & $Python -u (Join-Path $PSScriptRoot 'wab.py') @WabArgs
+exit $LASTEXITCODE

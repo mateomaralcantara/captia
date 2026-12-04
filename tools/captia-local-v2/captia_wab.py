@@ -23,7 +23,11 @@ def operator_ready(port, starting=False):
         response = connection.getresponse()
         if response.status == 200:
             health = json.loads(response.read(4096))
-            if isinstance(health, dict) and health.get('version') == 3:
+            if isinstance(health, dict) and (
+                health.get('service') == 'CAPTIA WAB' and health.get('version') == 4
+                or health.get('version') == 4 and set(health.get('modes', ())) == {'audio', 'video', 'audiovisual'}
+                or health.get('version') == 3 and 'host' in health and 'slots' in health
+            ):
                 return True
     except OSError:
         if starting:
@@ -38,10 +42,10 @@ def operator_ready(port, starting=False):
             return False
         except OSError:
             pass
-    except (ValueError, http.client.HTTPException):
+    except (TypeError, ValueError, http.client.HTTPException):
         if starting:
             return False
-    raise ValueError('El puerto de operador WAB está ocupado o el servicio no responde.')
+    raise ValueError(f'El puerto 127.0.0.1:{port} está ocupado o no responde como CAPTIA WAB. Identifica el proceso antes de reiniciar.')
 
 
 def lan_address():

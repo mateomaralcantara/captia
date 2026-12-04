@@ -21,6 +21,16 @@
         return;
     }
     const owner = crypto.randomUUID();
+    const storageKey = 'captia.wab.operator:' + base + ':' + (cloudContext?.dataset.org || '');
+    function operatorSession(token) {
+        try {
+            if (token === undefined) return sessionStorage.getItem(storageKey);
+            if (token) sessionStorage.setItem(storageKey, token);
+            else sessionStorage.removeItem(storageKey);
+        } catch {
+            // A browser with storage disabled can still authorize this page.
+        }
+    }
     const cards = new Map();
     const modes = {
         audio: 'Micrófono inalámbrico',
@@ -49,7 +59,8 @@
     const startService = $('wabStart');
     let wake, adding = false, addError = '', cloudCode = '', recovering = false;
     let supportedModes = [];
-    let operatorToken, boot, online = false, closed = false, slots = 0, lastPoll = 0;
+    let operatorToken = cloud ? operatorSession() : null;
+    let boot, online = false, closed = false, slots = 0, lastPoll = 0;
     const api = (path, data = {}) => wabPost(base, path, {owner, ...data}, operatorToken, cloud ? 'loopback' : undefined);
     const diagnostic = message => { $('wabDiagnostic').textContent = message; };
     const validQr = card => card.item.lifecycle === 'valid' && performance.now() < card.deadline;
@@ -60,6 +71,8 @@
             const field = $('wabCloudCode');
             if (!field.value.trim()) { $('wabStartStatus').textContent = 'Introduce el código de la consola WAB local.'; return; }
             cloudCode = field.value.trim();
+            operatorToken = null;
+            operatorSession(null);
             field.value = '';
             $('wabStartStatus').textContent = 'Conectando con WAB en esta computadora…';
             if (recovering) wake?.();
@@ -87,7 +100,7 @@
     if (cloud) {
         $('wabCloudSetup').hidden = false;
         startService.textContent = 'Conectar con WAB local';
-        status.textContent = 'Inicia WAB para este origen e introduce el código de su consola.';
+        status.textContent = 'Origen Cloud: ' + location.origin + ' · Introduce el código de la consola WAB.';
     }
     const historyLabels = {waiting: 'Esperando vinculación', online: 'En línea',
         offline: 'Desconectado', revoked: 'Revocado', expired: 'Vencido'};
@@ -492,10 +505,11 @@
 
     retry.hidden = false;
     retry.onclick = () => {
-        if (cloud && !cloudCode) { $('wabCloudCode').focus(); return; }
+        if (cloud && !cloudCode && !operatorToken) { $('wabCloudCode').focus(); return; }
         retry.disabled = true;
         status.textContent = 'Comprobando el servicio WAB…';
-        wake?.();
+        if (recovering) wake?.();
+        else recover();
     };
 
     window.addEventListener('pagehide', () => {
@@ -530,28 +544,60 @@
         }
     }, 150);
 
+    let blockedByPolicy = false;
+    document.addEventListener('securitypolicyviolation', event => {
+        if (event.effectiveDirective === 'connect-src' && event.blockedURI.startsWith(base)) blockedByPolicy = true;
+    });
+
+    async function connectionFailure(stage, error) {
+        const prefix = `${stage} · ${base}`;
+        if (error.status === 409) return prefix + ' · Otra sesión ocupa el receptor. Cierra la otra pestaña y espera a que venza su reserva.';
+        if (error.status === 403) return prefix + ' · ' + error.message;
+        if (blockedByPolicy) return prefix + ' · La política connect-src de esta página bloqueó el acceso. Abre Cinema Recorder directamente.';
+        if (cloud && (error instanceof TypeError || error.name === 'TimeoutError')) {
+            for (const name of ['loopback-network', 'local-network-access']) {
+                const permission = await navigator.permissions?.query({name}).catch(() => null);
+                if (permission?.state === 'denied') {
+                    return prefix + ' · Chrome bloqueó el acceso local. Permítelo en la configuración del sitio y pulsa Reintentar.';
+                }
+            }
+            return prefix + ' · El navegador no recibió una respuesta accesible. Comprueba /health desde esta computadora, '
+                + 'el permiso de red local y que la consola autoriza exactamente ' + location.origin
+                + '. Chrome muestra si falló CORS o la conexión en DevTools → Red.';
+        }
+        return prefix + ' · ' + error.message;
+    }
+
     async function recover() {
         if (recovering) return;
         recovering = true;
         status.textContent = 'Comprobando el servicio WAB…';
-        while (!closed && (!cloud || cloudCode)) {
+        while (!closed && (!cloud || cloudCode || operatorToken)) {
+            let stage = '/health';
             try {
-                if (!operatorToken) {
+                if (!supportedModes.length) {
                     const health = await fetch(base + '/health', {
-                        cache: 'no-store', signal: AbortSignal.timeout(3500),
+                        cache: 'no-store', signal: AbortSignal.timeout(cloud ? 15000 : 3500),
                         redirect: 'error', ...(cloud ? {targetAddressSpace: 'loopback'} : {}),
                     });
                     if (!health.ok) throw Error('/health: HTTP ' + health.status);
                     const capabilities = await health.json();
-                    supportedModes = capabilities.modes || ['audio'];
-                    try {
-                        operatorToken = (await api('/bootstrap', cloud ? {code: cloudCode} : {})).token;
-                    } catch (error) {
-                        if (cloud && error.status === 403) cloudCode = '';
-                        throw error;
+                    if (capabilities.service && capabilities.service !== 'CAPTIA WAB') throw Error('El puerto pertenece a otro servicio.');
+                    if (cloud && Array.isArray(capabilities.cloud_origins) && !capabilities.cloud_origins.includes(location.origin)) {
+                        throw Error('Reinicia WAB con -CloudOrigin ' + location.origin);
                     }
-                    if (!operatorToken) throw Error('WAB no entregó una credencial de operador');
+                    supportedModes = capabilities.modes || ['audio'];
                 }
+                if (!operatorToken) {
+                    stage = '/bootstrap';
+                    operatorToken = (await api('/bootstrap', cloud ? {code: cloudCode} : {})).token;
+                    if (!operatorToken) throw Error('WAB no entregó una credencial de operador');
+                    if (cloud) {
+                        operatorSession(operatorToken);
+                        cloudCode = '';
+                    }
+                }
+                stage = '/list';
                 const known = Object.fromEntries([...cards].map(([id, card]) => [id, card.item.session_id]));
                 const started = performance.now();
                 const list = await api('/list', {known});
@@ -601,20 +647,27 @@
                 const running = [...cards.values()].filter(card => card.peer?.connectionState === 'connected').length;
                 diagnostic(`Servidor HTTPS ${list.host}:${list.port} · ${running} transportes conectados · Mezclador ${audio?.state || 'sin inicializar'} · Grabador ${rec?.state || 'inactivo'}${fault ? ' · ' + fault : ''}`);
             } catch (error) {
-                operatorToken = null;
+                if (error.status === 403) {
+                    operatorToken = null;
+                    if (cloud) {
+                        operatorSession(null);
+                        cloudCode = '';
+                    }
+                }
+                if (error.status !== 409) supportedModes = [];
                 online = false;
                 for (const card of cards.values()) closePeer(card);
                 for (const {button} of groups.values()) button.disabled = true;
-                status.textContent = error.status === 409 ? 'WAB conectado · ' + error.message : cloud ?
-                    'Sin señalización WAB. Usa esta computadora, inicia WAB con este origen HTTPS y concede acceso a aplicaciones locales en el navegador.' :
+                status.textContent = error.status === 409 ? 'Esperando la sesión receptora WAB…' : cloud ?
+                    'Sin señalización WAB. Revisa el diagnóstico.' :
                     'Servicio WAB no disponible. Pulsa Iniciar servicio WAB.';
                 if (cloud) $('wabStartStatus').textContent = error.message;
-                diagnostic(base + ' · ' + error.message);
+                diagnostic(await connectionFailure(stage, error));
             }
-            if (closed || (cloud && !cloudCode)) break;
+            if (closed || (cloud && !cloudCode && !operatorToken)) break;
             retry.disabled = online;
             await new Promise(resolve => {
-                const timer = setTimeout(() => wake(), online ? 650 : 3000);
+                const timer = setTimeout(() => wake(), online ? 650 : 1500);
                 wake = () => { clearTimeout(timer); wake = null; resolve(); };
             });
         }
@@ -622,5 +675,5 @@
         retry.disabled = false;
     }
 
-    if (!cloud) recover();
+    if (!cloud || operatorToken) recover();
 })();

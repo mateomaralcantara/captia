@@ -155,7 +155,7 @@ class SessionsTest(unittest.TestCase):
         with ThreadingHTTPServer(('127.0.0.1', 0), handler(self.state, False)) as server:
             port = server.server_port
             with patch('wab.OPERATOR_PORT', port):
-                server.RequestHandlerClass = handler(self.state, False, cloud, code)
+                server.RequestHandlerClass = handler(self.state, False, (cloud,), code)
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             try:
@@ -179,12 +179,14 @@ class SessionsTest(unittest.TestCase):
                 status, authorized = post('/bootstrap', origin)
                 self.assertEqual(status, 200)
                 self.assertEqual(post('/list', origin, authorized['token'])[0], 200)
+                self.assertEqual(post('/list', cloud, authorized['token'])[0], 403)
                 self.assertEqual(post('/bootstrap', 'https://untrusted.invalid', cloud_code=code)[0], 403)
                 self.assertEqual(post('/bootstrap', cloud)[0], 403)
                 self.assertEqual(post('/bootstrap', cloud, cloud_code='incorrecto')[0], 403)
                 status, authorized = post('/bootstrap', cloud, cloud_code=code)
                 self.assertEqual(status, 200)
                 self.assertEqual(post('/list', cloud, authorized['token'])[0], 200)
+                self.assertEqual(post('/list', origin, authorized['token'])[0], 403)
                 with closing(http.client.HTTPConnection('127.0.0.1', port, timeout=3)) as connection:
                     connection.request('OPTIONS', '/bootstrap', headers={
                         'Origin': cloud, 'Access-Control-Request-Private-Network': 'true',

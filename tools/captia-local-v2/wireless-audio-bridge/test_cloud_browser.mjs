@@ -16,6 +16,7 @@ const {chromium} = await import(process.env.CAPTIA_TEST_PLAYWRIGHT
 const here = fileURLToPath(new URL('.', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'captia-wab-cloud-'));
 const useLocal = process.argv.includes('--local');
+const pairingOnly = process.argv.includes('--pairing-only');
 const python = process.env.WAB_TEST_PYTHON || 'python';
 const env = {...process.env, CAPTIA_PORT: '18969', WAB_OPERATOR_PORT: '18968', WAB_LAN_PORT: '18967'};
 if (!env.PYTHONPATH && env.LOCALAPPDATA) env.PYTHONPATH = join(env.LOCALAPPDATA, 'CAPTIA/WAB/venv/Lib/site-packages');
@@ -32,7 +33,7 @@ state = State('127.0.0.1', work / 'sessions.sqlite3', lan_port=wab.LAN_PORT)
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 _, cert, key = wab.certs('127.0.0.1', work)
 tls.load_cert_chain(cert, key)
-with wab.WabHTTPServer(('127.0.0.1', wab.OPERATOR_PORT), wab.handler(state, False, origin, code)) as receiver, \
+with wab.WabHTTPServer(('127.0.0.1', wab.OPERATOR_PORT), wab.handler(state, False, (origin,), code)) as receiver, \
      wab.WabHTTPServer(('127.0.0.1', wab.LAN_PORT), wab.handler(state, True)) as mobile:
     mobile.socket = tls.wrap_socket(mobile.socket, server_side=True)
     threading.Thread(target=receiver.serve_forever, daemon=True).start()
@@ -41,7 +42,7 @@ with wab.WabHTTPServer(('127.0.0.1', wab.OPERATOR_PORT), wab.handler(state, Fals
 `;
 
 let child, web, local, browser;
-try {
+integration: try {
     child = spawn(python, ['-B', '-c', fixture, work, cloud, code], {cwd: here, env, windowsHide: true});
     child.stderr.pipe(process.stderr);
     await Promise.race([
@@ -98,17 +99,15 @@ try {
         await page.getByText(/Código local de Cinema Recorder incorrecto o vencido/).first().waitFor();
         await enableWab(code);
         await page.getByText('WAB local autorizado.').waitFor();
+        const saved = await page.evaluate(() => Object.values(sessionStorage));
+        assert.ok(saved.some(value => /^[A-Za-z0-9_-]{43}$/.test(value)));
+        assert.ok(!saved.includes(code));
+        await page.reload();
+        await page.getByText('WAB local autorizado.').waitFor({timeout: 20000});
     }
     for (const mode of ['video', 'audio', 'audiovisual']) {
         await page.locator('[data-wab-mode=' + mode + ']:visible:enabled').waitFor();
     }
-    await page.getByRole('button', {name: 'Detectar dispositivos'}).click();
-    await page.waitForFunction(() => document.querySelector('#cam1select').options.length > 1 && document.querySelector('#micselect').options.length > 1);
-    await page.locator('#devices:enabled').waitFor();
-    await page.getByRole('button', {name: 'Activar cámara 1'}).click();
-    try { await page.waitForFunction(() => videos.cam1?.readyState >= 2, undefined, {timeout: 12000}); }
-    catch (error) { throw new Error(await page.locator('#status').textContent(), {cause: error}); }
-
     const links = new Set();
     async function readQr(card, mode) {
         const image = card.locator('img[data-ui=qr]');
@@ -133,6 +132,33 @@ try {
         links.add(link);
         return link;
     }
+
+    if (pairingOnly) {
+        for (const mode of ['video', 'audio', 'audiovisual']) {
+            const add = page.locator('[data-wab-mode=' + mode + ']');
+            const created = page.waitForResponse(operator + '/add');
+            await add.click();
+            const response = await created;
+            assert.equal(response.status(), 200);
+            const session = await response.json();
+            assert.equal(session.mode, mode);
+            assert.equal(session.expires_at - session.created_at, 86400);
+            const link = await readQr(add.locator('..').locator('article').last(), mode);
+            assert.equal(link, session.url);
+            const phone = await (await browser.newContext({ignoreHTTPSErrors: true})).newPage();
+            await phone.goto(link);
+            await phone.locator('#start:enabled').waitFor();
+        }
+        console.log((useLocal ? 'Local' : 'Cloud HTTPS') +
+            ': receptor autorizado, 3 QR HTTPS decodificados y aceptados, vigencia de 24 horas.');
+        break integration;
+    }
+    await page.getByRole('button', {name: 'Detectar dispositivos'}).click();
+    await page.waitForFunction(() => document.querySelector('#cam1select').options.length > 1 && document.querySelector('#micselect').options.length > 1);
+    await page.locator('#devices:enabled').waitFor();
+    await page.getByRole('button', {name: 'Activar cámara 1'}).click();
+    try { await page.waitForFunction(() => videos.cam1?.readyState >= 2, undefined, {timeout: 12000}); }
+    catch (error) { throw new Error(await page.locator('#status').textContent(), {cause: error}); }
 
     const phones = [];
     for (let index = 0; index < 2; index++) {
