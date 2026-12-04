@@ -371,7 +371,7 @@ test("crear cuenta: alta con sesión inmediata, correo duplicado y confirmación
   await page.getByLabel("Repite la contraseña").fill("clave-segura-123");
   await page.getByRole("button", { name: "Crear cuenta" }).click();
   await page.waitForURL(`${webUrl}/produccion/control`);
-  await page.getByText("Tu cuenta no pertenece aún a ninguna organización").waitFor();
+  await page.locator("#captia-cloud-context a[href='/equipos']").waitFor();
   await shot(page, "05-cuenta-creada");
   const profile = (await db.query("select display_name from core.profiles where email = $1", [email])).rows[0];
   assert.equal(profile.display_name, "Persona Nueva");
