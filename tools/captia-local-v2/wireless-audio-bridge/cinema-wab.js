@@ -1,5 +1,6 @@
 'use strict';
 
+/* global wabLoadError, wabPost, wabGather, $, health, token, disconnect, nodes, streams, videos, ensureAudio, linkAudio, initAudio, active, audio, rec, fault */
 // WAB Session Recovery Engine. Pairing belongs to the server; peers belong to this page.
 (() => {
     if (typeof ensureAudio !== 'function' || typeof initAudio !== 'function' ||

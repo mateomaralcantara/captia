@@ -1,5 +1,5 @@
 // Cinema Recorder Local (--local) or the isolated Cloud HTTPS fixture. Devices are simulated.
-/* global document, videos, videoSource, rec, recorded */
+/* global document, window, videos, videoSource, rec, recorded */
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';

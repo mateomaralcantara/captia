@@ -1,6 +1,7 @@
 ﻿'use strict';
 
-/* global mediaApi, captureError */
+/* global mediaApi, captureError, audio:writable, master:writable, busy:writable, $, nodes, active, msg, streams, disconnect */
+/* exported wirelessIso */
 let mixBus, mixGain, mixCompressor, mixAnalyser, mixMonitorBus;
 
 function ensureAudio() {

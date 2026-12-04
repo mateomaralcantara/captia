@@ -25,7 +25,7 @@ En `development/continuous-operation` se entrega el núcleo local del Master Orc
 - Un Preview de Vercel usa `CAPTIA_STAGING_API_URL`, `CAPTIA_STAGING_SUPABASE_URL` y `CAPTIA_STAGING_SUPABASE_PUBLISHABLE_KEY` para Web. API usa `CAPTIA_STAGING_DATABASE_URL` y `CAPTIA_STAGING_SUPABASE_URL`, verifica JWT por JWKS y prescinde de la clave de servicio. Habilitar variables de sistema de Vercel y confirmar en la compilación que `VERCEL_ENV=preview`. Los nombres separados evitan heredar las variables ordinarias; el aislamiento efectivo requiere que los destinos sean proyectos distintos y que las credenciales estén acotadas por entorno.
 - Antes del primer Preview, verificar que los dos proyectos corresponden al repositorio y que la rama de producción es `main`. Activar Vercel Authentication en ambos, validar que las URLs de rama y despliegue requieren autenticación y comprobar que Web autenticado puede llegar a la API protegida. Configurar un origen CORS explícito. Si el plan y la configuración no permiten el flujo protegido, usar staging local hasta verificar una alternativa autorizada. [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection)
 - Staging físico necesita carpetas locales, workspace CONNECT, puertos, equipo y sesión de base independientes. Iniciar Python con `CAPTIA_ENVIRONMENT=staging`, usar una biblioteca de prueba sin credenciales reales y dirigir CONNECT a la API aislada. Los dos flujos de carga remota de Publisher rechazan los entornos explícitos distintos de producción, incluso si encuentran una cuenta. Las instalaciones antiguas conservan el valor implícito de producción, por lo que el entorno de prueba debe declararse antes de iniciar el proceso.
-- Configuración muestra el Update Center con `CAPTIA_UPDATE_CENTER=true`. Las referencias estable y candidata se registran con `CAPTIA_STABLE_REVISION` y `CAPTIA_CANDIDATE_REVISION`. El panel enlaza al historial y a CI. El inventario en vivo, la programación, los controles de drenaje y la promoción desde la interfaz siguen pendientes.
+- Configuración muestra el Update Center por defecto. `CAPTIA_UPDATE_CENTER=false` lo desactiva. Las referencias estable y candidata se registran con `CAPTIA_STABLE_REVISION` y `CAPTIA_CANDIDATE_REVISION`. El panel consulta las comprobaciones de GitHub y muestra equipos y trabajos CONNECT de la organización activa. Vincula Publisher y los proyectos Vercel de Web y API para operaciones con los permisos del proveedor. La programación y el drenaje administrativo desde Web siguen pendientes.
 
 ## Cola y workers
 
@@ -40,6 +40,24 @@ Una operación de publicación debe usar una clave derivada del destino y del co
 Ejecutar `powershell.exe -NoProfile -File tools/captia-local-v2/SUPERVISAR-CAPTIA.ps1` con una política de ejecución que permita el script. Sin argumentos inspecciona los procesos y puertos. `-StartMissing -Watch` habilita arranque y vigilancia de servicios ausentes, con un minuto entre intentos por servicio. `-EnableWab` y `-EnableOllama` son explícitos. Para CONNECT pasar `-ConnectArguments` con los argumentos usados por el equipo y conservar el token en el entorno. El supervisor conserva los procesos que detecta y no mata servicios con un puerto ocupado. La comprobación por nombre de script es conservadora y puede requerir revisar un conflicto, especialmente si se ejecutan varias instalaciones.
 
 Antes de un rollout físico, registrar los paths reales de biblioteca, WAB, CONNECT y credenciales. Capturar SQLite con su API de backup o mediante una instantánea coherente y verificar `integrity_check` sobre las copias. Respaldar medios, configuración y estados JSON con una instantánea consistente. Mantener el respaldo de credenciales bajo la identidad original de Windows para DPAPI. Restaurar primero en un directorio de ensayo y comprobar recuentos, hashes y vínculo CONNECT. El baseline de Git protege el código versionado; el respaldo de datos operativos y el arranque automático de Windows requieren validación en la estación.
+
+### Reiniciar la estación
+
+Tras verificar que concluyeron las operaciones, cerrar cada proceso desde su consola o aplicación original. Conservar las carpetas, puertos y variables de la instalación. Desde la raíz del repositorio, comprobar primero qué procesos siguen vivos y luego iniciar únicamente los ausentes.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\captia-local-v2\SUPERVISAR-CAPTIA.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\captia-local-v2\SUPERVISAR-CAPTIA.ps1 -StartMissing -Watch -EnableWab -EnableOllama
+```
+
+Para CONNECT, volver a usar su consola o tarea existente si ya conserva las variables de la estación. Para una instalación estándar vinculada a la biblioteca local, con el token y la configuración ya presentes en el entorno:
+
+```powershell
+Set-Location .\tools\captia-local-v2
+python -B -u .\captia_connect.py --link-local (Resolve-Path .\data).Path --local-port 8766
+```
+
+Usar los argumentos originales si `--api`, `--workspace`, `--link-local` o el puerto son personalizados. Mantener el lanzador original de WAB si la instalación define un host, una IP o un origen Cloud específicos.
 
 Aplicar expand-contract para cambios Cloud o locales. Añadir primero columnas o tablas compatibles, verificar versiones vieja y nueva contra el mismo esquema y migrar datos por lotes. Retirar campos en una entrega posterior, tras drenar workers anteriores y agotar el plazo de rollback. Si falla el rollout, deshabilitar la función y restaurar el código/alias compatible. La reversión de Vercel reasigna el despliegue, mientras la restauración de datos tiene un procedimiento independiente. Hobby admite rollback instantáneo al despliegue de producción inmediatamente anterior. [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
 
@@ -66,4 +84,8 @@ La siguiente integración usa IDs de Clip Library y borradores de MonSEO como re
 | Biblioteca | Prueba local real con FFmpeg, importación, rangos HTTP, render, segmentación en dos clips, exportación y persistencia. Datos temporales. |
 | WAB | Seis pruebas de persistencia y sesiones. En Chrome con dispositivos simulados y un fixture HTTPS se verificaron QR, cuatro clientes, pistas, reconexión, grabación e ISO. El diagnóstico de Windows detectó WAB, CONNECT y Ollama existentes. Sin prueba de audio entre dispositivos físicos durante un reinicio. |
 
-La verificación de tipos de los cuatro paquetes pasó. La suite conjunta de continuidad, CONNECT y workspace pasó 13 pruebas. El commit de implementación es `5e25356`; el baseline de código es `7c75c2a`. La entrega queda local. La cuenta Vercel disponible carece de los proyectos CAPTIA y los dos proyectos Supabase visibles corresponden a otros sistemas. Siguen pendientes Preview protegido, ensayo físico, respaldo operativo verificable y despliegue.
+La verificación de tipos de los cuatro paquetes pasó. La suite conjunta de continuidad, CONNECT y workspace pasó 13 pruebas. El commit de implementación es `5e25356`; el baseline de código es `7c75c2a`. GitHub recibió `108988e` en `main` y registró ambos despliegues Vercel como exitosos. La Web pública respondió 200 en `/login` y la API devolvió 200 en `/v1/health`, con base de datos y comprobación de esquema en estado `ok`.
+
+Las cuatro migraciones versionadas son `20261119000100`, `20261203000100`, `20261203000200` y `20261203000300`. El diff entre `7c75c2a` y `108988e` carece de cambios SQL. CI aplicó las cuatro a Supabase local de prueba. El endpoint de salud comprueba elementos core del esquema y la conectividad. Para confirmar qué filas están registradas en el historial remoto, conectar una sesión de Supabase con acceso al proyecto de producción; tomar el identificador de la configuración de `SUPABASE_URL` en el proyecto API y ejecutar `supabase login`, `supabase link --project-ref <ref>` y `supabase migration list --linked`. [Supabase CLI](https://supabase.com/docs/reference/cli/supabase-migration-list)
+
+Para inspeccionar directamente los despliegues, usar la cuenta Vercel con acceso a `captia` y `captia-8uc5` en `monseoweb-project`, ejecutar `vercel login` y consultar cada alias con `vercel inspect <alias> --scope monseoweb-project`. Los estados publicados por GitHub y el sondeo anónimo de las URLs públicas están disponibles aun sin credenciales del dashboard. [Vercel Inspect](https://vercel.com/docs/cli/inspect)

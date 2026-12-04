@@ -1,5 +1,6 @@
 ﻿'use strict';
 
+/* exported wabPost, wabGather */
 const wabDelay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function wabPost(base, path, data, credential, targetAddressSpace) {

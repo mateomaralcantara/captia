@@ -1,5 +1,6 @@
 ﻿'use strict';
 
+/* global wabPost, wabGather, wabDelay */
 (async function mobileRecovery() {
     const el = id => document.getElementById(id);
     const status = value => { el('status').textContent = value; };

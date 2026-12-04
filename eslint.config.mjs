@@ -5,6 +5,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 const WEB = "apps/web/**/*.{ts,tsx,js,jsx,mjs}";
+const WAB = "tools/captia-local-v2/wireless-audio-bridge/";
 const scopeToWeb = (config) => ({
   ...config,
   files: config.files ? config.files.map((f) => `apps/web/${f.replace(/^\*\*\//, "**/")}`) : [WEB],
@@ -20,6 +21,7 @@ export default [
       "**/.next/**",
       "apps/web/next-env.d.ts",
       "packages/api-client/openapi.json",
+      `${WAB}jsQR.js`,
     ],
   },
   // API, paquetes, scripts y pruebas (Node).
@@ -39,6 +41,16 @@ export default [
   {
     files: ["apps/api/test/**/*.ts"],
     rules: { "@typescript-eslint/no-explicit-any": "off" },
+  },
+  {
+    files: [`${WAB}*.js`],
+    languageOptions: {
+      globals: globals.browser,
+    },
+  },
+  {
+    files: [`${WAB}rtc.js`, `${WAB}cinema-mixer.js`],
+    languageOptions: { sourceType: "script" },
   },
   // Panel web (reglas de Next.js).
   ...nextVitals.map(scopeToWeb),

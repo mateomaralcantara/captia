@@ -1,5 +1,6 @@
 'use strict';
 
+/* global $, jsQR, active, busy, streams, download */
 window.captiaQr = (() => {
     const dialog = $('qrScanner');
     const preview = $('qrPreview');
@@ -70,6 +71,8 @@ window.captiaQr = (() => {
         result.value = value;
         try {
             const url = new URL(value);
+            // Reject control characters before the URL parser can normalize them.
+            // eslint-disable-next-line no-control-regex
             if (!/^https?:\/\//i.test(value) || /[\s\u0000-\u001f\u007f\\]/u.test(value) ||
                 !['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw Error();
             feedback.textContent = url.protocol === 'https:' && url.pathname === '/' && !url.search &&
