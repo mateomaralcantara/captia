@@ -286,7 +286,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
   const modules = {
     control: "captia-prototipo.html", monseo: "monseo.html", "recorder-pro": "recorder-pro.html",
     "studio-pro": "studio-pro.html", "clipper-pro": "clipper-pro.html", "lab-pro": "lab-pro.html",
-    "publisher-pro": "publisher-pro.html", harness: "harness.html", wab: "wireless-audio-bridge/receive.html",
+    "publisher-pro": "publisher-pro.html", harness: "harness.html",
   };
   for (const [route, source] of Object.entries(modules)) {
     const original = await readFile(path.join(root, "tools/captia-local-v2", source), "utf8");
@@ -301,10 +301,46 @@ test("producción conserva las interfaces originales sin exigir organización pa
     }, original);
     assert.deepEqual(missing, [], route);
     if (route === "recorder-pro") {
+      assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
+      assert.equal(response.headers()["x-frame-options"], "DENY");
+      await page.getByLabel("Código local de Cinema Recorder").waitFor();
+      await page.evaluate(() => {
+        const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        const cameras = ["Integrada", "USB", "OBS Virtual Camera", "Capturadora"];
+        const microphones = ["Integrado", "USB", "Bluetooth", "Interfaz"];
+        window.probeInputs = { camera: false, audio: false, denyAudio: true, cameras, requests: [] };
+        navigator.mediaDevices.enumerateDevices = async () => [
+          ...cameras.slice(0, window.probeInputs.camera ? undefined : 0).map((label, i) => ({ kind: "videoinput", deviceId: `cam-${i}`, label })),
+          ...microphones.slice(0, window.probeInputs.audio ? undefined : 0).map((label, i) => ({ kind: "audioinput", deviceId: `mic-${i}`, label })),
+        ];
+        navigator.mediaDevices.getUserMedia = async (options) => {
+          window.probeInputs.requests.push(options);
+          if (options.video) window.probeInputs.camera = true;
+          if (options.audio && window.probeInputs.denyAudio) throw new DOMException("Permiso de prueba denegado", "NotAllowedError");
+          if (options.audio) window.probeInputs.audio = true;
+          return getUserMedia({ video: Boolean(options.video), audio: Boolean(options.audio) });
+        };
+      });
+      await page.getByRole("button", { name: "Detectar dispositivos" }).click();
+      await page.getByText(/NotAllowedError.*Autoriza el dispositivo/).waitFor();
+      await page.evaluate(() => { window.probeInputs.denyAudio = false; });
+      await page.getByRole("button", { name: "Detectar dispositivos" }).click();
+      await page.getByText("4 cámaras y 4 entradas de audio identificadas por el navegador.").waitFor();
+      await page.getByRole("combobox", { name: "Cámara 1", exact: true }).selectOption("cam-0");
+      await page.getByRole("combobox", { name: "Cámara 2", exact: true }).selectOption("cam-1");
+      await page.getByRole("combobox", { name: "Micrófono", exact: true }).selectOption("mic-2");
+      await page.evaluate(() => {
+        window.probeInputs.cameras.push("USB recién conectada");
+        navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+      });
+      await page.getByText("5 cámaras y 4 entradas de audio identificadas por el navegador.").waitFor();
+      assert.equal(await page.locator("#cam2select").inputValue(), "cam-1");
       await page.locator("#cam1").click();
       await page.waitForFunction(() => document.querySelector("video.hiddenvideo")?.readyState >= 2);
       await page.locator("#mic").click();
       await page.waitForFunction(() => typeof nodes !== "undefined" && Boolean(nodes.mic));
+      assert.deepEqual(await page.evaluate(() => window.probeInputs.requests.slice(-2).map(
+        ({ video, audio }) => (video || audio).deviceId.exact)), ["cam-0", "mic-2"]);
       await page.locator("#disk").uncheck();
       await page.locator("#start").click();
       await page.waitForFunction(() => typeof rec !== "undefined" && rec?.state === "recording");
@@ -316,6 +352,9 @@ test("producción conserva las interfaces originales sin exigir organización pa
     }
     await shot(page, `produccion-${route}`);
   }
+  await page.goto(`${webUrl}/produccion/wab`);
+  assert.equal(new URL(page.url()).hash, "#wabStudio");
+  assert.equal(new URL(page.url()).pathname, "/produccion/recorder-pro");
   await page.goto(`${webUrl}/equipos`);
   await page.getByRole("heading", { name: "Organización y membresía" }).waitFor();
   await page.close();

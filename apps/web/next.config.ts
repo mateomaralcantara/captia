@@ -12,19 +12,19 @@ const isDev = process.env.NODE_ENV !== "production";
 
 // El navegador solo habla con este origen: las llamadas a la API y a Supabase Auth las hace el
 // servidor de Next.js (server actions / componentes de servidor). Por eso connect-src es 'self'.
-const contentSecurityPolicy = [
+const contentSecurityPolicy = (recorder = false) => [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws:" : ""}`,
+  `connect-src 'self'${isDev ? " ws:" : ""}${recorder ? " http://127.0.0.1:8768" : ""}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
-  ...(isDev ? [] : ["upgrade-insecure-requests"]),
+  ...(isDev || recorder ? [] : ["upgrade-insecure-requests"]),
 ].join("; ");
 
 const nextConfig: NextConfig = {
@@ -53,7 +53,7 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: contentSecurityPolicy },
+          { key: "Content-Security-Policy", value: contentSecurityPolicy() },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -64,6 +64,10 @@ const nextConfig: NextConfig = {
       {
         source: "/produccion/:module",
         headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" }],
+      },
+      {
+        source: "/produccion/recorder-pro",
+        headers: [{ key: "Content-Security-Policy", value: contentSecurityPolicy(true) }],
       },
     ];
   },

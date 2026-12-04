@@ -35,6 +35,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ mod
   }
   if (!Object.hasOwn(productionModules, module)) return new Response("Módulo desconocido", { status: 404 });
   const me = await currentUser();
+  if (module === "wab") return new Response(null, {
+    status: 307,
+    headers: { Location: "/produccion/recorder-pro#wabStudio", "Cache-Control": "private, no-store" },
+  });
   const org = await activeOrganizationId(me);
   const canOperate = !me.mfaRequiredForAdmins || me.aal === "aal2";
   const [source, connect] = await Promise.all([
@@ -52,7 +56,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ mod
     ${devices.length ? `<label for="captia-cloud-device">Equipo</label>
       <select id="captia-cloud-device">${devices.map((d) => `<option value="${escape(d.id)}">${escape(d.name)}</option>`).join("")}</select>` : disabled}
     <span id="captia-cloud-notice" role="status"></span>
-    ${module === "wab" ? '<span>El mezclador está en <a href="/produccion/recorder-pro">Cinema Recorder</a>. La vinculación remota de teléfonos aún requiere señalización Cloud.</span>' : ""}
     </div>`;
   const styles = `<style>
     #captia-cloud-nav,#captia-cloud-context{box-sizing:border-box;display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;padding:.7rem 1rem;background:#0b1826;border-bottom:1px solid #2a3e50;color:#c8dce8;font:14px system-ui}
@@ -68,7 +71,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ mod
     })
     .replace(/src="\/(?:wab-assets\/)?([a-zA-Z0-9.-]+\.js)"/g, (original, file: string) =>
       wabAssets.has(file) ? `src="/produccion/${file}"` : original)
-    .replace(/http:\/\/127\.0\.0\.1:8768\//g, "/produccion/wab")
     .replace(/\$\('obsConnect'\)\.onclick=\(\)=>\{/, "$('obsConnect').onclick=()=>{if(location.pathname.startsWith('/produccion/')){obsMsg('OBS requiere un contrato de CONNECT en el equipo.');return;}");
   const withShell = /<body[^>]*>/i.test(body)
     ? body.replace(/<body[^>]*>/i, (tag) => tag + toolbar)
