@@ -4,6 +4,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from contextlib import contextmanager
 from urllib.request import Request, build_opener, ProxyHandler
+from operation_environment import require_live_publication
 
 SCOPES=['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly']
 FAMILIES={'Editorial':['Títulos','Descripción','Etiquetas'], 'Estrategia':['Distribución','Calendario','Frecuencia'], 'Cuentas':['OAuth','Identidad','Permisos'], 'Calidad':['Archivo','Derechos','Duplicados'], 'Ejecución':['YouTube','Entrega manual','Recuperación'], 'Analítica':['Verificación','Métricas','Auditoría']}
@@ -56,6 +57,16 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message
         with self.conn() as c:
             c.execute('INSERT INTO accounts(id,platform,remote_id,name,secret) VALUES(?,?,?,?,?) ON CONFLICT(platform,remote_id) DO UPDATE SET name=excluded.name,secret=excluded.secret,enabled=1',(ident(),platform,remote[:200],name[:100],secret))
             self.audit(c,'Cuenta registrada: '+platform+' / '+name)
+    def social_accounts(self):
+        """Account inventory without provider tokens or inferred remote authorization."""
+        with self.conn() as c:
+            return [dict(row) for row in c.execute("""
+                SELECT id, platform, remote_id, name,
+                       CASE WHEN NOT enabled THEN 'disabled'
+                            WHEN secret IS NOT NULL THEN 'credentials_stored'
+                            ELSE 'manual' END AS authorization
+                FROM accounts ORDER BY name
+            """)]
     def state(self):
         with self.conn() as c:
             return {'accounts':[dict(r) for r in c.execute('SELECT id,platform,remote_id,name,enabled FROM accounts ORDER BY name')], 'campaigns':[{**dict(r), 'config':json.loads(r['config'])} for r in c.execute('SELECT id,name,status,created,error,config FROM campaigns ORDER BY created DESC')], 'tasks':[dict(r) for r in c.execute('SELECT t.*,a.name account_name,a.platform FROM tasks t JOIN accounts a ON a.id=t.account ORDER BY COALESCE(t.due,\'\') DESC')], 'audit':[dict(r) for r in c.execute('SELECT at,message FROM audit ORDER BY id DESC LIMIT 80')], 'families':FAMILIES,'oauth_dependencies':all(importlib.util.find_spec(n) is not None for n in ('googleapiclient','google_auth_oauthlib'))}
@@ -179,6 +190,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message
         if a['platform']!='youtube':
             with self.conn() as c: c.execute("UPDATE tasks SET status='manual_ready' WHERE id=?",(t['id'],)); self.audit(c,'Entrega manual preparada: '+t['id'])
             return
+        require_live_publication()
         from googleapiclient.http import MediaFileUpload
         service=self.yt(a)
         body={'snippet':{'title':t['title'],'description':t['description'],'tags':json.loads(t['tags']),'categoryId':'22'},'status':{'privacyStatus':cfg['privacy'],'selfDeclaredMadeForKids':cfg['kids'],'containsSyntheticMedia':cfg['synthetic']}}

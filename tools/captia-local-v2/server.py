@@ -212,6 +212,8 @@ def devices():
     rows=run([ADB,'devices','-l'],15).splitlines()[1:]
     return [{'serial':p[0],'status':p[1],'details':' '.join(p[2:])} for l in rows if len(p:=l.split())>=2 and p[1] in ('device','offline','unauthorized')]
 def yt_upload(post,src):
+    from operation_environment import require_live_publication
+    require_live_publication()
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     from googleapiclient.discovery import build
@@ -402,6 +404,7 @@ class Handler(BaseHTTPRequestHandler):
             elif p=='/publisher-pro':
                 b=(ROOT/'publisher-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/api/publisher': self.reply(200,PUBLISHER.state())
+            elif p=='/api/social-hub/accounts': self.reply(200,{'accounts':PUBLISHER.social_accounts()})
             elif p=='/clipper-pro':
                 b=(ROOT/'clipper-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/harness':

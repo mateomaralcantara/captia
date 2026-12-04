@@ -7,7 +7,10 @@ import { ACCESS_COOKIE, LANG_COOKIE, ORG_COOKIE, decodeClaims } from "./session"
 import { dictionaries, resolveLang, type Dictionary, type Lang } from "./i18n";
 
 export function apiBaseUrl(): string | null {
-  return process.env.CAPTIA_API_URL?.trim().replace(/\/+$/, "") || null;
+  const url = process.env.VERCEL_ENV === "preview"
+    ? process.env.CAPTIA_STAGING_API_URL
+    : process.env.CAPTIA_API_URL;
+  return url?.trim().replace(/\/+$/, "") || null;
 }
 
 export async function getLang(): Promise<{ lang: Lang; t: Dictionary }> {

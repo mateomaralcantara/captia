@@ -51,8 +51,11 @@ export function decodeClaims(token: string | undefined): { sub?: string; email?:
 }
 
 export function authConfig(): { url: string; anonKey: string } | null {
-  const url = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
-  const anonKey = (process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY)?.trim();
+  const preview = process.env.VERCEL_ENV === "preview";
+  const url = (preview ? process.env.CAPTIA_STAGING_SUPABASE_URL : process.env.SUPABASE_URL)
+    ?.trim().replace(/\/+$/, "");
+  const anonKey = (preview ? process.env.CAPTIA_STAGING_SUPABASE_PUBLISHABLE_KEY
+    : process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY)?.trim();
   return url && anonKey ? { url, anonKey } : null;
 }
 

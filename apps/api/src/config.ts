@@ -43,7 +43,14 @@ export type AppConfig = {
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  const parsed = EnvSchema.safeParse(env.VERCEL === "1" ? { ...env, API_PORT: env.PORT ?? env.API_PORT } : env);
+  const runtime = env.VERCEL === "1" ? { ...env, API_PORT: env.PORT ?? env.API_PORT } : env;
+  const parsed = EnvSchema.safeParse(env.VERCEL_ENV === "preview" ? {
+    ...runtime,
+    DATABASE_URL: env.CAPTIA_STAGING_DATABASE_URL,
+    SUPABASE_URL: env.CAPTIA_STAGING_SUPABASE_URL,
+    SUPABASE_JWT_SECRET: undefined,
+    SUPABASE_SERVICE_ROLE_KEY: undefined,
+  } : runtime);
   if (!parsed.success) {
     const lines = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`).join("\n");
     throw new Error(`Configuración inválida de la API:\n${lines}`);
