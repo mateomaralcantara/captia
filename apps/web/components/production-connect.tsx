@@ -51,7 +51,7 @@ export function ProductionConnect({ org, data }: { org: string; data: ConnectSta
         <h2 className="text-lg font-semibold">Equipos autorizados</h2>
         <Command org={org}>{(pending) => <>
           <input type="hidden" name="action" value="register" />
-          <label className="block">Nombre del equipo <input name="name" required maxLength={80} className="input bg-slate-950 text-white" /></label>
+          <label className="block">Nombre del equipo <input name="name" required maxLength={80} className="input equipment-name" /></label>
           <button disabled={pending} className="btn">Registrar equipo</button>
         </>}</Command>
         {data.devices.map((device) => (

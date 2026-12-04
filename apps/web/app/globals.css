@@ -29,6 +29,22 @@ body {
   @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 dark:border-ink-800 dark:bg-ink-950;
 }
 
+.input.equipment-name {
+  background-color: #ffffff;
+  color: #0f172a;
+  caret-color: #0f172a;
+}
+
+.input.equipment-name::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+.input.equipment-name:is(:autofill, :-webkit-autofill) {
+  @apply inset-shadow-[0_0_0_100px_#ffffff];
+  -webkit-text-fill-color: #0f172a;
+}
+
 .btn {
   @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-60;
 }
