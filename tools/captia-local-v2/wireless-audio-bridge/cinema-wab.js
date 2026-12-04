@@ -661,8 +661,9 @@
                 status.textContent = error.status === 409 ? 'Esperando la sesión receptora WAB…' : cloud ?
                     'Sin señalización WAB. Revisa el diagnóstico.' :
                     'Servicio WAB no disponible. Pulsa Iniciar servicio WAB.';
-                if (cloud) $('wabStartStatus').textContent = error.message;
-                diagnostic(await connectionFailure(stage, error));
+                const detail = await connectionFailure(stage, error);
+                if (cloud) $('wabStartStatus').textContent = detail;
+                diagnostic(detail);
             }
             if (closed || (cloud && !cloudCode && !operatorToken)) break;
             retry.disabled = online;

@@ -17,6 +17,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'captia-wab-cloud-'));
 const useLocal = process.argv.includes('--local');
 const pairingOnly = process.argv.includes('--pairing-only');
+const checkLoopbackPermission = !useLocal && process.argv.includes('--loopback-permission');
 const python = process.env.WAB_TEST_PYTHON || 'python';
 const env = {...process.env, CAPTIA_PORT: '18969', WAB_OPERATOR_PORT: '18968', WAB_LAN_PORT: '18967'};
 if (!env.PYTHONPATH && env.LOCALAPPDATA) env.PYTHONPATH = join(env.LOCALAPPDATA, 'CAPTIA/WAB/venv/Lib/site-packages');
@@ -85,7 +86,10 @@ integration: try {
         '-t', '2', '-c:a', 'pcm_s16le', wave], {encoding: 'utf8', windowsHide: true});
     assert.equal(tone.status, 0, tone.stderr || tone.error?.message);
     browser = await chromium.launch({executablePath: process.env.CAPTIA_TEST_CHROMIUM,
-        args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wave}`]});
+        args: [
+            ...(checkLoopbackPermission ? ['--ip-address-space-overrides=127.0.0.1:18969=public'] : []),
+            '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wave}`,
+        ]});
     const context = await browser.newContext({ignoreHTTPSErrors: true, acceptDownloads: true});
     const page = await context.newPage();
     page.on('pageerror', error => console.error(error.message));
@@ -95,6 +99,15 @@ integration: try {
             await page.getByLabel('Código local de Cinema Recorder').fill(value);
             await page.getByRole('button', {name: 'Conectar con WAB local'}).click();
         };
+        if (checkLoopbackPermission) {
+            const cdp = await browser.newBrowserCDPSession();
+            const {browserContextIds: [browserContextId]} = await cdp.send('Target.getBrowserContexts');
+            const permission = {origin: cloud, browserContextId, permission: {name: 'loopback-network'}};
+            await cdp.send('Browser.setPermission', {...permission, setting: 'denied'});
+            await enableWab(code);
+            await page.locator('#wabStartStatus').filter({hasText: 'Chrome bloqueó el acceso local'}).waitFor();
+            await cdp.send('Browser.setPermission', {...permission, setting: 'granted'});
+        }
         await enableWab('incorrecto');
         await page.getByText(/Código local de Cinema Recorder incorrecto o vencido/).first().waitFor();
         await enableWab(code);
