@@ -19,6 +19,12 @@ export type ConnectState = {
   }[];
 };
 
+export class ConnectRateLimit extends Error {
+  constructor(readonly retryAfter: string | null) {
+    super("CAPTIA CONNECT alcanzó su límite de solicitudes.");
+  }
+}
+
 export async function connectRequest(org: string, body?: Record<string, unknown>, job?: string) {
   const url = apiBaseUrl();
   const token = await accessToken();
@@ -33,6 +39,7 @@ export async function connectRequest(org: string, body?: Record<string, unknown>
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {
+    if (response.status === 429) throw new ConnectRateLimit(response.headers.get("retry-after"));
     const problem = await response.json().catch(() => null);
     if (problem?.code === "mfa_required") throw new Error("Se requiere una sesión con MFA.");
     if (response.status === 503 || response.status === 404) throw new Error("CAPTIA CONNECT no está disponible.");

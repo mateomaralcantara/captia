@@ -21,13 +21,23 @@
   } else {
     document.cookie = "captia_production_target=; Path=/; SameSite=Strict; Secure; Max-Age=0";
   }
+  let resumeRequestsAt = 0;
   async function request(body) {
-    return transport("/api/production", {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    for (let attempt = 0; ; attempt++) {
+      if (Date.now() < resumeRequestsAt) await wait(resumeRequestsAt - Date.now());
+      const response = await transport("/api/production", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (response.status !== 429) return response;
+      const retry = response.headers.get("Retry-After");
+      const seconds = /^\d+$/.test(retry ?? "") ? Number(retry) : (Date.parse(retry ?? "") - Date.now()) / 1000;
+      const delay = Math.max(2000 * 2 ** attempt, (Number.isFinite(seconds) ? seconds : 0) * 1000);
+      resumeRequestsAt = Math.max(resumeRequestsAt, Date.now() + delay);
+      if (attempt >= 3 || delay > 30000) return response;
+    }
   }
   async function execute(endpoint, method, data) {
     const device = selector?.value;

@@ -2,10 +2,12 @@
 from base64 import b64decode, b64encode
 from gzip import decompress
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from uuid import uuid4
 from urllib.parse import urlsplit
@@ -44,6 +46,51 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.call("/api/publisher")["accounts"][0]["name"], "Canal")
         self.call("/api/link/start", {"url": "https://example.test/source.mp4"}, expected=422)
         self.assertTrue((self.root / "library" / "monseo" / "monseo.sqlite3").exists())
+
+    def test_clip_library_recovery_and_editorial_metadata(self):
+        self.call("/api/state")
+        clips = self.root / "production" / "Clips"
+        clips.mkdir(parents=True)
+        master = clips / "test-clip.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+                        "-i", "color=c=teal:size=160x90:rate=12", "-t", "1",
+                        "-c:v", "libx264", str(master)], check=True)
+        duplicate = clips / "test-copy.mp4"
+        shutil.copy2(master, duplicate)
+        old = time.time() - 10
+        for asset in (master, duplicate):
+            os.utime(asset, (old, old))
+
+        def reconcile():
+            self.call("/api/clip-library/refresh", {})
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                state = self.call("/api/clip-library")
+                if not state["running"]:
+                    self.assertIsNone(state["error"])
+                    return state["report"]
+                time.sleep(.1)
+            self.fail("El escaneo no terminó")
+
+        report = reconcile()
+        self.assertEqual((report["clips"], report["recovered"], report["thumbnails"]), (2, 2, 1))
+        self.assertEqual(len(report["duplicates"]), 1)
+        items = self.call("/api/state")["media"]
+        first = items[0]["id"]
+        previews = self.call("/api/clip-library/previews", {"ids": [first]})["result"]
+        self.assertTrue(previews[first].startswith("data:image/jpeg;base64,"))
+        edited = self.call("/api/clip-library/edit", {
+            "id": first, "title": "Prueba", "favorite": True, "library_tags": ["entrevista"],
+        })["result"]
+        self.assertTrue(edited["favorite"])
+        self.assertEqual(len(edited["library_history"]), 1)
+        self.assertEqual(reconcile()["recovered"], 0)
+        copied = self.call("/api/clip-library/duplicate", {"id": first})["result"]
+        self.assertNotEqual(first, copied["id"])
+        self.assertEqual(edited["sha256"], copied["sha256"])
+        duplicate.rename(duplicate.with_suffix(".archive"))
+        self.assertEqual(len(reconcile()["missing"]), 1)
+        self.assertTrue(master.is_file())
 
     def test_linked_engine_uses_the_same_live_library_and_excludes_other_devices(self):
         library = self.root / "library"

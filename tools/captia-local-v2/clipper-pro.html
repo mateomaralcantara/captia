@@ -53,7 +53,13 @@ for(const [id,b] of section.batches){if(!g.jobs.has(id)){b.el.remove();section.b
 for(const [id,b] of g.jobs){let sub=section.batches.get(id);if(!sub){let el=document.createElement('div');el.innerHTML='<div data-report></div><div class="grid" data-videos></div>';sub={el,signature:''};section.batches.set(id,sub);section.el.querySelector('[data-batches]').append(el)}const report=productionReport(b.job,b.clips);if(report!==sub.signature){sub.signature=report;sub.el.querySelector('[data-report]').innerHTML=report}const grid=sub.el.querySelector('[data-videos]'), ids=new Set(b.clips.map(m=>m.id));for(const child of [...grid.children]){if(!ids.has(child.dataset.id))child.remove()}for(const m of b.clips.slice().sort((a,b)=>a.file.localeCompare(b.file))){const el=card(m);el.dataset.id=m.id;if(el.parentNode!==grid)grid.append(el)}}}
 let empty=$('clips').querySelector('[data-empty]');if(groups.size&&empty)empty.remove();if(!groups.size&&!empty){empty=document.createElement('p');empty.dataset.empty='1';empty.className='muted';empty.textContent='Importa las producciones anteriores o inicia una nueva.';$('clips').append(empty)}for(const [id,el] of cards){if(!clips.some(m=>m.id===id)){el.remove();cards.delete(id)}}}
 
-async function refresh(){if(refreshing)return;refreshing=true;try{S=await api('/api/state');render();linkRender()}catch(ex){message('No se pudo conectar: '+ex.message,true)}finally{refreshing=false}}
+function refresh(){
+    if (!refreshing) refreshing=api('/api/state').then(state=>{
+        S=state;render();linkRender();return true;
+    }).catch(error=>{message('No se pudo conectar: '+error.message,true);return false})
+      .finally(()=>{refreshing=false});
+    return refreshing;
+}
 async function upload(f){if(!f||busy)return;busy=true;$('start').disabled=true;$('uploadProgress').hidden=false;$('uploadProgress').value=0;$('uploadStatus').textContent='Importando '+f.name;try{let result=await new Promise((resolve,reject)=>{let x=new XMLHttpRequest();x.open('POST','/api/clipper-pro/upload');x.setRequestHeader('X-Captia-Token',S.token);x.setRequestHeader('X-Filename',encodeURIComponent(f.name));x.upload.onprogress=ev=>{if(ev.lengthComputable)$('uploadProgress').value=100*ev.loaded/ev.total};x.onload=()=>{try{let d=JSON.parse(x.responseText);if(x.status!==200)throw Error(d.error);resolve(d.result)}catch(ex){reject(ex)}};x.onerror=()=>reject(Error('Error de conexión'));x.send(f)});await refresh();$('source').value=result.id;$('uploadStatus').textContent='Importado correctamente';message('Video listo para producir.')}catch(ex){$('uploadStatus').textContent='Error de importación';message(ex.message,true)}finally{busy=false;$('uploadProgress').hidden=true;render();$('file').value=''}}
 $('drop').onclick=()=>$('file').click();$('drop').onkeydown=ev=>{if(['Enter',' '].includes(ev.key)){ev.preventDefault();$('file').click()}};$('file').onchange=()=>upload($('file').files[0]);$('drop').ondragover=ev=>{ev.preventDefault();$('drop').classList.add('over')};$('drop').ondragleave=()=>$('drop').classList.remove('over');$('drop').ondrop=ev=>{ev.preventDefault();$('drop').classList.remove('over');upload(ev.dataTransfer.files[0])};
 function durationConfig(){const mode=$('durationMode').value;if(mode==='auto')return {mode:'auto'};let a,b;if(mode==='range'||mode==='exact'){a=Number($('durationMin').value);b=mode==='exact'?a:Number($('durationMax').value)}else{[a,b]=mode.split('-').map(Number)}if(!Number.isInteger(a)||!Number.isInteger(b)||a<10||b>180||a>b||(mode!=='exact'&&a===b))throw Error('Duración inválida: elige entre 10 y 180 segundos.');return {mode:mode==='exact'?'exact':'range',min:a,max:b}}
@@ -68,7 +74,9 @@ let linkBusy=false;
 function linkRender(){const jobs=S.link_jobs||[];const active=jobs.some(j=>['capturing','stopping'].includes(j.status));$('linkStart').disabled=linkBusy||active||!S.health?.link_version;$('linkJobs').innerHTML=jobs.slice(0,12).map(j=>`<div class="job"><strong>${e(j.name)}</strong> · ${e(({capturing:'Capturando',stopping:'Finalizando',done:'Importado',error:'Error'})[j.status]||j.status)}<br><small>${e(j.stage||'')} · ${Math.round(j.captured_seconds||0)} / ${j.seconds} s</small><progress max="${Number(j.seconds)||1}" value="${Number(j.captured_seconds)||0}"></progress>${j.status==='capturing'?`<button data-link-stop="${e(j.id)}">Finalizar captura</button>`:''}${j.media?`<button data-link-use="${e(j.media)}">Seleccionar original</button>`:''}${j.clipper_job?'<p class="muted">Producción IA en cola / registrada</p>':''}${j.production_error?`<p class="muted">Captura guardada; no se pudo programar clipping: ${e(j.production_error)}</p>`:''}</div>`).join('');}
 $('linkForm').onsubmit=async ev=>{ev.preventDefault();if(linkBusy||busy)return;linkBusy=true;linkRender();try{let production=null;if($('linkAuto').checked){const rights=$('rights').checked;if(!rights)throw Error('Confirma derechos de producción también en el panel derecho');const count=Number($('count').value),duration_config=durationConfig(),title_config=titleConfig(),branding=await brandingConfig();production={rights,count,duration_config,title_config,branding}}await api('/api/link/start',{url:$('linkUrl').value,name:$('linkName').value,mode:$('linkMode').value,minutes:Number($('linkMinutes').value),rights:$('linkRights').checked,production});$('linkUrl').value='';$('linkRights').checked=false;message('Captura registrada. Puedes cerrar la pestaña sin detener el servidor.');await refresh()}catch(ex){message(ex.message,true)}finally{linkBusy=false;linkRender()}};
 $('linkJobs').onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;try{if(b.dataset.linkStop){await api('/api/link/finish',{id:b.dataset.linkStop});await refresh()}if(b.dataset.linkUse){$('source').value=b.dataset.linkUse;$('source').scrollIntoView({block:'center'});message('Original seleccionado')}}catch(ex){message(ex.message,true)}};
-refresh();setInterval(refresh,3500);
+refresh();setInterval(() => {
+    if (!document.hidden && !$('library4Sync')?.disabled) refresh();
+}, document.getElementById('captia-cloud-context') ? 18000 : 3500);
 </script><style>/* CAPTIA-CLIPPER-WORKSPACE-3.0 */
 main{max-width:1600px;padding:18px 24px}main [hidden]{display:none!important}.c3menu,.c3bar{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:14px 0}.c3menu{position:relative;z-index:20;padding:9px;background:#112331;border:1px solid #2b4355;border-radius:10px}.c3drop{position:relative}.c3drop>summary{cursor:pointer;list-style:none;padding:7px 10px;border-radius:6px;color:#d7e7ef;font-weight:600}.c3drop>summary::-webkit-details-marker{display:none}.c3drop[open]>summary,.c3active{background:#24535c;color:#d9fff7}.c3items{position:absolute;top:100%;left:0;z-index:30;width:min(310px,85vw);max-height:65vh;overflow:auto;background:#142536;border:1px solid #3b556a;border-radius:9px;box-shadow:0 12px 30px #0009;padding:5px}.c3drop:nth-last-child(-n+2) .c3items{left:auto;right:0}.c3items button{display:block;width:100%;text-align:left;padding:8px;border:0;border-radius:5px;background:transparent;font-size:13px}.c3items button:hover,.c3items button:focus{background:#24535c}.c3bar button{font-size:14px;padding:7px 12px}.c3fold{border:1px solid #2b4355;border-radius:9px;margin:10px 0;background:#10202e}.c3fold>summary{padding:11px;cursor:pointer;font-weight:600;color:#a3f4e8}.c3fold>fieldset{margin:0 8px 8px;border:0}.c3fold>fieldset>legend{display:none}.c3single{grid-template-columns:minmax(0,1fr)!important}.c3notice{color:#9ebccc;min-height:24px;font-size:13px}.c3output{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;background:#101e2c;border:1px solid #2b4355;padding:12px;border-radius:9px}.c3libtools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.c3libtools input{flex:1;min-width:180px}.c3selected{outline:2px solid #45e3cb}.c3review{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}.c3review button{padding:5px 8px;font-size:12px}#c3sourcepreview{height:240px;margin:10px 0}.c3state{color:#a3f4e8}@media(max-width:800px){main{padding:12px}.c3items{position:static;max-width:100%;width:100%;box-shadow:none}.c3drop{max-width:100%}.c3menu{align-items:flex-start}.c3drop[open]{flex-basis:100%}}
 </style><script>/* CAPTIA-CLIPPER-WORKSPACE-3.0 */
@@ -147,5 +155,328 @@ let n=0;for(let [label,actions] of groups){let d=document.createElement('details
 // Reset controls and navigation are additional UI utilities, not counted in 50.
 libtools.append(button('Restablecer filtros',()=>{query='';search.value='';filter='all';sort='original';applyLibrary()}));by('jobs').before(button('Mostrar toda la cola',()=>jobView('all')));root.querySelector('h1').textContent='Clipper PRO 3.0 · Centro de producción';const header=document.querySelector('header strong');if(header)header.textContent='CAPTIA OS / CLIPPER PRO 3.0'+(by('linkForm')?' · LINK & LIVE':'');document.addEventListener('click',ev=>{if(!menu.contains(ev.target))for(let d of menu.children)d.open=false});document.addEventListener('keydown',ev=>{if(ev.key==='Escape')for(let d of menu.children)d.open=false});if(by('linkJobs'))by('linkJobs').addEventListener('click',ev=>{if(ev.target.closest('[data-link-use]'))tab('production')});document.title='CAPTIA · Clipper PRO 3.0';
 const prev=render;render=function(){prev();applyLibrary();applyJobs()};tab('all');applyLibrary();applyJobs();notice('Workspace 3.0 · 50 comandos. La revisión es local y no autoriza publicaciones.');
+})();
+</script>
+<style>
+#library4 {margin:0 0 1rem}
+#library4 h2 {font-size:clamp(1.35rem,3vw,2rem)}
+.l4toolbar,.l4filters,.l4actions {display:flex;flex-wrap:wrap;gap:.6rem;align-items:end;margin:.75rem 0}
+.l4filters label {flex:1 1 120px}
+.l4filters label:first-child {flex:2 1 210px}
+.l4toolbar button[aria-pressed=true] {background:#24535c;color:#e6fff8}
+#l4cards {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr));gap:.85rem}
+#l4cards.l4list {grid-template-columns:1fr}
+.l4card {border:1px solid #2c4456;border-radius:12px;background:#10202e;padding:12px;min-width:0}
+.l4card h3 {overflow-wrap:anywhere;margin:.5rem 0}
+.l4card .muted {margin:.35rem 0}
+.l4poster {width:100%;aspect-ratio:16/9;object-fit:contain;background:#07121e;border-radius:8px}
+.l4list .l4card {display:grid;grid-template-columns:minmax(96px,150px) 1fr;gap:1rem}
+.l4actions a,.l4actions button {padding:.35rem .55rem;font-size:.84rem}
+#l4player video {width:100%;height:auto;max-height:60vh;background:#000}
+#l4player,#l4editor {max-width:min(780px,90vw);width:100%;background:#112331;color:#e7f0fa;border:1px solid #38546a;border-radius:12px}
+#l4player::backdrop,#l4editor::backdrop {background:#000b}
+#l4report {white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}
+</style>
+<template id="library4Template">
+  <div id="library4">
+    <h2>CAPTIA Clip Library 4.0</h2>
+    <div class="l4toolbar">
+      <button type="button" id="library4Sync">Actualizar biblioteca</button>
+      <button type="button" id="l4LastReport">Ver último informe</button>
+      <button type="button" id="l4Grid" aria-pressed="true">Cuadrícula</button>
+      <button type="button" id="l4List" aria-pressed="false">Lista</button>
+      <button type="button" id="l4Select">Seleccionar página</button>
+      <button type="button" id="l4Manifest" disabled>Exportar selección JSON</button>
+    </div>
+    <div class="l4filters">
+      <label>Buscar <input id="l4Search" type="search" placeholder="Título, etiqueta o fuente"></label>
+      <label>Desde <input id="l4Date" type="date"></label>
+      <label>Duración <select id="l4Duration"><option value="">Todas</option><option value="short">Hasta 30 s</option><option value="mid">31–60 s</option><option value="long">Más de 60 s</option></select></label>
+      <label>Formato <select id="l4Format"></select></label>
+      <label>Proyecto <select id="l4Project"></select></label>
+      <label>Colección <select id="l4Collection"></select></label>
+      <label>Estado <select id="l4Status"><option value="">Todos</option><option value="ready">Verificados</option><option value="missing">Archivo faltante</option><option value="invalid">Error de integridad</option><option value="pending">Pendientes de revisión</option><option value="approved">Aprobados</option><option value="rejected">Rechazados</option><option value="favorite">Favoritos</option></select></label>
+    </div>
+    <p id="l4Stats" class="muted"></p>
+    <p id="l4Notice" role="status"></p>
+    <details id="l4ReportBox" hidden><summary>Informe de biblioteca</summary><pre id="l4report"></pre></details>
+    <div id="l4cards"></div>
+    <div class="l4toolbar"><button type="button" id="l4Previous">Anterior</button><span id="l4Page"></span><button type="button" id="l4Next">Siguiente</button></div>
+    <dialog id="l4player"><form method="dialog"><button type="submit">Cerrar</button></form><h3></h3><video controls playsinline preload="none"></video></dialog>
+    <dialog id="l4editor">
+      <form id="l4EditForm">
+        <h3>Metadatos del clip</h3>
+        <label>Título <input name="title" maxlength="120"></label>
+        <label>Proyecto <input name="library_project" maxlength="80"></label>
+        <label>Colección <input name="library_collection" maxlength="80"></label>
+        <label>Etiquetas, separadas por coma <input name="library_tags" maxlength="480"></label>
+        <label>Revisión <select name="review"><option value="pending">Pendiente</option><option value="approved">Aprobado</option><option value="rejected">Rechazado</option></select></label>
+        <p id="l4EditStatus" role="status"></p>
+        <button type="submit">Guardar metadatos</button><button type="button" id="l4CloseEdit">Cerrar</button>
+      </form>
+    </dialog>
+  </div>
+</template>
+<script>
+(() => {
+    'use strict';
+    const legacy = $('clips').closest('section');
+    const archived = document.createElement('details');
+    archived.innerHTML = '<summary>Historial de producciones y revisión anterior</summary>';
+    legacy.before(archived);
+    for (const node of [...legacy.children]) archived.append(node);
+    legacy.append(archived);
+    legacy.prepend($('library4Template').content.cloneNode(true));
+    const cloud = Boolean($('captia-cloud-context'));
+    const selected = new Set();
+    const previews = new Map();
+    const knownPreviews = new Set();
+    const pageSize = 8;
+    const filters = ['Search', 'Date', 'Duration', 'Format', 'Project', 'Collection', 'Status'];
+    const statusNames = {ready:'Verificado',missing:'Archivo faltante',invalid:'Error de integridad'};
+    let page = 0, visible = [], editing = null, loadingPreviews = false, signature = '';
+    const notice = value => { $('l4Notice').textContent = value; };
+    const items = () => (S.media || []).filter(item => item.kind === 'clip');
+    const field = name => $('l4' + name).value;
+    const normalize = value => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+    const format = item => item.format || item.file?.split('.').at(-1)?.toLowerCase() || '';
+    const project = item => item.library_project || item.source_name || item.clipper_job || '';
+    const moduleUrl = (name, id, action) => (cloud ? '/produccion/' : '/') + name + '?media=' + encodeURIComponent(id) + (action ? '#'+action : '');
+    const show = (title, details) => {
+        $('l4ReportBox').hidden = false;
+        $('l4ReportBox').open = true;
+        $('l4report').textContent = title + '\n' + JSON.stringify(details, null, 2);
+    };
+    const report = result => {
+        const r = result.report;
+        if (r) show('Último escaneo', {
+            archivos:r.files, clips:r.clips, originales:r.originals, recuperados:r.recovered,
+            miniaturas_nuevas:r.thumbnails, duplicados:r.duplicates, faltantes:r.missing,
+            rutas_reparadas:r.paths_repaired, errores:r.errors, pendientes_por_escritura:r.deferred, terminado:r.finished_at
+        });
+    };
+    function options(id, values) {
+        const select = $('l4'+id);
+        const old = select.value;
+        select.replaceChildren(new Option('Todos', ''),
+            ...[...new Set(values.filter(Boolean))].sort((a,b) => a.localeCompare(b,'es')).map(value => new Option(value,value)));
+        if ([...select.options].some(option => option.value === old)) select.value = old;
+    }
+    function matches(item) {
+        const haystack = normalize([item.title,item.name,item.source_name,project(item),item.library_collection,...(item.library_tags || [])].join(' '));
+        if (!normalize(field('Search')).trim().split(/\s+/).every(word => haystack.includes(word))) return false;
+        if (field('Date') && String(item.created || '').slice(0,10) < field('Date')) return false;
+        const length = field('Duration');
+        if (length && (length === 'short' ? item.duration > 30
+            : length === 'mid' ? item.duration <= 30 || item.duration > 60 : !(item.duration > 60))) return false;
+        if (field('Format') && format(item) !== field('Format')) return false;
+        if (field('Project') && project(item) !== field('Project')) return false;
+        if (field('Collection') && item.library_collection !== field('Collection')) return false;
+        const state = field('Status');
+        if (state === 'favorite') return item.favorite;
+        if (state in statusNames) return item.library_status === state;
+        return !state || (item.review || 'pending') === state;
+    }
+    function card(item) {
+        const id = e(item.id), title = e(item.title || item.name);
+        const available = !['missing','invalid'].includes(item.library_status);
+        const preview = previews.get(item.sha256);
+        return `<article class="l4card" data-media="${id}">
+          <img class="l4poster" alt="Miniatura de ${title}" ${preview ? 'src="'+preview+'"' : 'hidden'}>
+          <div><label><input type="checkbox" data-select="${id}" ${selected.has(item.id) ? 'checked' : ''}> Seleccionar</label>
+          <h3>${title}</h3>
+          <p class="muted">${e(format(item).toUpperCase())} · ${Math.round(item.duration || 0)} s · ${e(statusNames[item.library_status] || 'Por verificar')}</p>
+          <p class="muted">${e([project(item), item.library_collection, ...(item.library_tags || [])].filter(Boolean).join(' · '))}</p>
+          <div class="l4actions">
+            <button type="button" data-action="play" ${available?'':'disabled'}>Reproducir</button>
+            <button type="button" data-action="edit">Metadatos</button>
+            <button type="button" data-action="favorite" aria-pressed="${Boolean(item.favorite)}">${item.favorite?'★ Favorito':'☆ Favorito'}</button>
+            ${available ? `<a href="${cloud ? 'http://127.0.0.1:8766' : ''}/media/${id}?download=1"
+                ${cloud ? 'target="_blank" rel="noopener"' : 'download="'+e(item.name)+'"'}>${cloud?'Descargar en CAPTIA Local':'Descargar'}</a>
+              <a href="${moduleUrl('studio-pro', id)}">Editar video</a>
+              <a href="${moduleUrl('studio-pro', id, 'export')}">Exportar video</a>
+              <button type="button" data-action="duplicate">Duplicar</button>
+              <a href="${moduleUrl('publisher-pro', id)}">Enviar a Publisher</a>` : ''}
+            <button type="button" data-action="analyze">Análisis e historial</button>
+          </div></div></article>`;
+    }
+    function selection() {
+        $('l4Manifest').disabled = !selected.size;
+        $('l4Manifest').textContent = selected.size ? 'Exportar selección JSON ('+selected.size+')' : 'Exportar selección JSON';
+    }
+    function render4(force = false) {
+        const all = items();
+        const next = JSON.stringify(all);
+        if (!force && next === signature) return;
+        if (next !== signature) {
+            signature = next;
+            options('Format', all.map(format));
+            options('Project', all.map(project));
+            options('Collection', all.map(item => item.library_collection));
+            const current = new Set(all.map(item => item.id));
+            for (const id of selected) if (!current.has(id)) selected.delete(id);
+        }
+        const results = all.filter(matches).sort((a,b) => String(b.created).localeCompare(String(a.created)));
+        const pages = Math.max(1,Math.ceil(results.length / pageSize));
+        page = Math.min(page,pages-1);
+        visible = results.slice(page * pageSize,(page+1)*pageSize);
+        $('l4cards').innerHTML = visible.map(card).join('') || '<p>No hay clips que coincidan con los filtros.</p>';
+        const verified = all.filter(item => item.library_status === 'ready').length;
+        $('l4Stats').textContent = `${results.length} de ${all.length} clips · ${verified} verificados · ${Math.round(all.reduce((sum,item) => sum + (item.duration || 0),0) / 60)} min de material`;
+        $('l4Page').textContent = `Página ${page+1} de ${pages}`;
+        $('l4Previous').disabled = page === 0;
+        $('l4Next').disabled = page+1 >= pages;
+        selection();
+        loadPreviews();
+    }
+    async function loadPreviews() {
+        if (loadingPreviews) return;
+        loadingPreviews = true;
+        try {
+            while (true) {
+                const batch = visible.filter(item => item.library_status === 'ready' && item.sha256 &&
+                    !knownPreviews.has(item.sha256)).slice(0,4);
+                if (!batch.length) break;
+                const data = (await api('/api/clip-library/previews',{ids:batch.map(item => item.id)})).result;
+                for (const item of batch) {
+                    knownPreviews.add(item.sha256);
+                    const src = data[item.id];
+                    if (!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(src || '')) continue;
+                    previews.set(item.sha256,src);
+                    const img = $('l4cards').querySelector('[data-media="'+CSS.escape(item.id)+'"] img');
+                    if (img) { img.src = src; img.hidden = false; }
+                }
+            }
+        } catch (error) { notice('Miniaturas · '+error.message); }
+        finally { loadingPreviews = false; }
+    }
+    const previousRender = render;
+    render = function() {
+        previousRender();
+        render4();
+        if (sourceFromRecorder && [...$('source').options].some(option => option.value === sourceFromRecorder)) {
+            $('source').value = sourceFromRecorder;
+            $('c3tabs').querySelector('[data-tab="production"]').click();
+            $('source').focus();
+            sourceFromRecorder = null;
+        }
+    };
+    let sourceFromRecorder = new URLSearchParams(location.search).get('source');
+    for (const id of filters) $('l4'+id).addEventListener('input',() => { page = 0; render4(true); });
+    $('l4Previous').onclick = () => { page--; render4(true); };
+    $('l4Next').onclick = () => { page++; render4(true); };
+    for (const mode of ['Grid','List']) $('l4'+mode).onclick = () => {
+        $('l4cards').classList.toggle('l4list',mode === 'List');
+        $('l4Grid').setAttribute('aria-pressed',String(mode === 'Grid'));
+        $('l4List').setAttribute('aria-pressed',String(mode === 'List'));
+    };
+    $('l4Select').onclick = () => {
+        const clear = visible.every(item => selected.has(item.id));
+        for (const item of visible) clear ? selected.delete(item.id) : selected.add(item.id);
+        render4(true);
+    };
+    $('l4cards').onchange = event => {
+        const id = event.target.dataset.select;
+        if (id) { event.target.checked ? selected.add(id) : selected.delete(id); selection(); }
+    };
+    $('l4Manifest').onclick = () => {
+        const data = items().filter(item => selected.has(item.id))
+            .map(({id,name,title,duration,width,height,sha256}) => ({id,name,title,duration,width,height,sha256}));
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+        const link = document.createElement('a');
+        link.href = url; link.download = 'captia-clips.json'; link.click();
+        setTimeout(() => URL.revokeObjectURL(url),1000);
+    };
+    $('l4cards').onclick = async event => {
+        const button = event.target.closest('button[data-action]');
+        const item = button && items().find(record => record.id === button.closest('article').dataset.media);
+        if (!item) return;
+        const id = item.id;
+        button.disabled = true;
+        try {
+            switch (button.dataset.action) {
+                case 'play': {
+                    const dialog = $('l4player');
+                    dialog.querySelector('h3').textContent = item.title || item.name;
+                    dialog.querySelector('video').src = '/media/'+encodeURIComponent(id);
+                    dialog.showModal();
+                    break;
+                }
+                case 'favorite':
+                    await api('/api/clip-library/edit',{id,favorite:!item.favorite});
+                    await refresh();
+                    break;
+                case 'duplicate':
+                    if (confirm('¿Crear otra copia local de este archivo?')) {
+                        const response = await api('/api/clip-library/duplicate',{id});
+                        await refresh();
+                        notice('Copia registrada: '+response.result.name);
+                    }
+                    break;
+                case 'edit': {
+                    editing = id;
+                    const form = $('l4EditForm');
+                    for (const key of ['title','library_project','library_collection','review'])
+                        form.elements[key].value = item[key] || (key === 'review' ? 'pending' : '');
+                    form.elements.library_tags.value = (item.library_tags || []).join(', ');
+                    $('l4EditStatus').textContent = '';
+                    $('l4editor').showModal();
+                    break;
+                }
+                case 'analyze':
+                    show('Análisis técnico e historial', {archivo:item.name, duración:item.duration, ancho:item.width,
+                        alto:item.height, códec:item.video_codec, bytes:item.size, sha256:item.sha256,
+                        estado:item.library_status || 'Por verificar',
+                        puntuación_editorial:item.score ?? 'Sin evaluación registrada', historial:item.library_history || []});
+            }
+        } catch (error) { notice(error.message); }
+        finally { button.disabled = false; }
+    };
+    $('l4player').onclose = () => {
+        const video = $('l4player').querySelector('video');
+        video.pause(); video.removeAttribute('src'); video.load();
+    };
+    $('l4CloseEdit').onclick = () => $('l4editor').close();
+    $('l4LastReport').onclick = () => {
+        if (S.clip_library_report) report({report:S.clip_library_report});
+        else notice('Aún no hay un informe de biblioteca disponible.');
+    };
+    $('l4EditForm').onsubmit = async event => {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(event.target));
+        data.library_tags = data.library_tags.split(',').map(tag => tag.trim()).filter(Boolean);
+        event.submitter.disabled = true;
+        try {
+            await api('/api/clip-library/edit',{...data,id:editing});
+            $('l4editor').close();
+            await refresh();
+            notice('Metadatos guardados.');
+        } catch (error) { $('l4EditStatus').textContent = error.message; }
+        finally { event.submitter.disabled = false; }
+    };
+    $('library4Sync').onclick = async () => {
+        const button = $('library4Sync');
+        button.disabled = true;
+        try {
+            await api('/api/clip-library/refresh',{});
+            notice('Escaneando archivos y comprobando integridad…');
+            let state;
+            for (let attempt = 0; attempt < 120; attempt++) {
+                await new Promise(resolve => setTimeout(resolve,cloud ? 8000 : 2500));
+                state = await api('/api/clip-library');
+                if (!state.running) break;
+            }
+            if (state.running) throw Error('El escaneo continúa en el equipo. Vuelve a consultar el informe más tarde.');
+            if (state.error) throw Error(state.error);
+            knownPreviews.clear();
+            if (!await refresh()) throw Error('El escaneo terminó, pero no se pudo leer el inventario actualizado.');
+            render4(true);
+            report(state);
+            notice(cloud ? `${S.media.length} registros recibidos del equipo por CONNECT.`
+                : `${state.records} registros en CAPTIA Local. Cloud consulta este inventario a través del equipo vinculado.`);
+        } catch (error) { notice(error.message); }
+        finally { button.disabled = false; }
+    };
+    render4(true);
 })();
 </script></body></html>

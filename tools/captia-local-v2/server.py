@@ -4,11 +4,13 @@ import socket
 from datetime import datetime, timezone
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit, unquote
+from urllib.parse import quote, urlsplit, unquote
 from concurrent.futures import ThreadPoolExecutor
 # CAPTIA-HARNESS-1.0
 from captia_harness import Harness
 import clipper_bridge as CB
+import clip_library as LIBRARY
+from clip_agent_contracts import STAGES as CLIP_AGENT_STAGES
 import captia_recorder as REC
 import captia_wab as WAB
 import captia_lab as LAB
@@ -30,7 +32,7 @@ STATE.setdefault('clipper_jobs',[])
 STATE.setdefault('lab_jobs',[])
 STATE.setdefault('link_jobs',[])
 PHONES_ENABLED = False
-def media_path(m): return CB.media_path(m, MEDIA)
+def media_path(m): return LIBRARY.media_path(m, MEDIA, OUT)
 def now(): return datetime.now(timezone.utc).isoformat()
 def uid(): return uuid.uuid4().hex
 def save():
@@ -56,6 +58,123 @@ def lookup(kind,id):
         return next((x for x in STATE[kind] if x['id']==id),None)
 def update(obj,**kw):
     with LOCK: obj.update(kw); save()
+
+
+LIBRARY_CACHE = DATA / 'clip-thumbnails'
+LIBRARY_SCAN = threading.Lock()
+library_error = None
+
+
+def reconcile_library():
+    global library_error
+    try:
+        with LOCK:
+            records = [item.copy() for item in STATE['media']]
+        with CB.ENGINE_LOCK:
+            updates, additions, report = LIBRARY.scan(records, MEDIA, OUT, LIBRARY_CACHE, FFMPEG, FFPROBE)
+        with LOCK:
+            old = STATE['media']
+            indexed = {item['id']: item for item in records}
+            occupied = {(item.get('storage'), item['file']) for item in old}
+            changes = []
+            for item in old:
+                prior = indexed.get(item['id'])
+                fields = updates.get(item['id'], {}) if prior and (prior.get('storage'), prior['file']) == (item.get('storage'), item['file']) else {}
+                if 'file' in fields and (fields.get('storage'), fields['file']) in occupied:
+                    report['paths_repaired'] = [repair for repair in report['paths_repaired'] if repair['id'] != item['id']]
+                    report['missing'].append({'id': item['id'], 'file': item['file']})
+                    fields = {'library_status': 'missing'}
+                if any(item.get(key) != value for key, value in fields.items()):
+                    changes.append((item, item.copy(), fields))
+            recovered = [item for item in additions if (item.get('storage'), item['file']) not in occupied]
+            report.update(recovered=len(recovered), finished_at=now())
+            previous = STATE.get('clip_library_report')
+            if DB.is_file() and (changes or recovered):
+                shutil.copyfile(DB, DATA / ('clip-library-backup-' + uid() + '.json'))
+            try:
+                for item, _, fields in changes:
+                    item.update(fields)
+                old.extend(recovered)
+                STATE['clip_library_report'] = report
+                save()
+            except BaseException:
+                if recovered:
+                    del old[-len(recovered):]
+                for item, original, _ in changes:
+                    item.clear()
+                    item.update(original)
+                if previous is None:
+                    STATE.pop('clip_library_report', None)
+                else:
+                    STATE['clip_library_report'] = previous
+                raise
+    except Exception as error:
+        library_error = str(error)[:350]
+    finally:
+        LIBRARY_SCAN.release()
+
+
+def library_action(action, data):
+    if action == 'refresh':
+        global library_error
+        if LIBRARY_SCAN.acquire(blocking=False):
+            library_error = None
+            try:
+                threading.Thread(target=reconcile_library, daemon=True).start()
+            except BaseException:
+                LIBRARY_SCAN.release()
+                raise
+        return {'running': True}
+    if action == 'previews':
+        from base64 import b64encode
+        ids = data.get('ids')
+        if not isinstance(ids, list) or len(ids) > 4 or any(not isinstance(i, str) for i in ids):
+            raise ValueError('Selecciona hasta cuatro miniaturas por solicitud')
+        images = {}
+        for identifier in ids:
+            item = lookup('media', identifier)
+            path = LIBRARY.thumbnail_path(LIBRARY_CACHE, item) if item else None
+            if path and path.is_file() and path.stat().st_size <= 12000:
+                images[identifier] = 'data:image/jpeg;base64,' + b64encode(path.read_bytes()).decode('ascii')
+        return images
+    with LOCK:
+        item = lookup('media', data.get('id'))
+        if not item or item['kind'] != 'clip':
+            raise ValueError('Clip inexistente')
+        if action == 'edit':
+            fields = LIBRARY.editorial_fields(data)
+            changes = {key: value for key, value in fields.items() if value != item.get(key)}
+            if changes:
+                history = item.get('library_history', [])[-19:] + [{'at': now(), 'fields': sorted(changes)}]
+                original = item.copy()
+                try:
+                    update(item, **changes, library_history=history)
+                except BaseException:
+                    item.clear()
+                    item.update(original)
+                    raise
+            return item
+        if action == 'duplicate':
+            source = media_path(item)
+            identifier = uid()
+            target = MEDIA / (identifier + source.suffix)
+            if not source.is_file() or shutil.disk_usage(MEDIA).free < source.stat().st_size + 256 * 1024**2:
+                raise ValueError('Archivo ausente o espacio insuficiente para duplicar')
+            try:
+                shutil.copyfile(source, target)
+                duplicate = {**item, 'id': identifier, 'file': target.name, 'name': 'Copia de ' + item['name'],
+                             'created': now(), 'library_history': [{'at': now(), 'fields': ['duplicate']}]}
+                for key in ('storage', 'library_signature', 'clipper_job'):
+                    duplicate.pop(key, None)
+                try:
+                    return add('media', duplicate)
+                except BaseException:
+                    STATE['media'].remove(duplicate)
+                    raise
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+    raise ValueError('Operación de biblioteca inválida')
 def run(args,timeout=120):
     p=subprocess.run(args,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout)
     if p.returncode: raise RuntimeError(p.stderr[-1600:] or 'Comando fallido')
@@ -268,6 +387,16 @@ class Handler(BaseHTTPRequestHandler):
                     m=lookup('media',j.get('source'))
                     if m and not j.get('source_key'): j['source_key']=CB.source_key(media_path(m))
                 self.reply(200,{**data,'token':TOKEN,'health':{'ffmpeg':bool(FFMPEG and FFPROBE),'adb':bool(ADB) and PHONES_ENABLED,'scrcpy':bool(SCRCPY) and PHONES_ENABLED,'phones_enabled':PHONES_ENABLED,'clipper_pro':CB.ready(),'clipper_version':'2.3','publisher_version':'1.0','recorder_version':'1.0','lab_version':'1.0','studio_version':'1.0','link_version':'1.0','youtube':(CREDS/'youtube-token.json').exists(),'data':str(DATA)}})
+            elif p=='/api/clip-library':
+                with LOCK:
+                    report = STATE.get('clip_library_report')
+                    counts = {'records': len(STATE['media']),
+                              'clips': sum(item['kind'] == 'clip' for item in STATE['media'])}
+                self.reply(200, {'running': LIBRARY_SCAN.locked(), 'error': library_error,
+                                 'report': report, **counts})
+            elif p=='/api/clip-library/agents':
+                self.reply(200, {'version': '4.0', 'stages': CLIP_AGENT_STAGES,
+                                 'execution': 'contract', 'max_parallel_media_tasks': 1})
             elif p=='/studio-pro':
                 b=(ROOT/'studio-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/publisher-pro':
@@ -283,11 +412,13 @@ class Handler(BaseHTTPRequestHandler):
                 m=lookup('media',p.split('/')[-1]);
                 if not m: return self.reply(404,{'error':'No encontrado'})
                 path=media_path(m)
-                self.send_media(path, path.stat().st_size, mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+                if not path.is_file(): return self.reply(404,{'error':'Archivo no encontrado'})
+                download = m['name'] if urlsplit(self.path).query == 'download=1' else None
+                self.send_media(path, path.stat().st_size, mimetypes.guess_type(path.name)[0] or 'application/octet-stream', download)
             else: self.reply(404,{'error':'Ruta no encontrada'})
         except (BrokenPipeError,ConnectionResetError): pass
         except Exception as e: self.reply(400,{'error':str(e)})
-    def send_media(self, path, size, content_type):
+    def send_media(self, path, size, content_type, download=None):
         a,b=0,size-1; status=200
         if self.headers.get('Range'):
             match=re.fullmatch(r'bytes=(\d+)-(\d*)',self.headers['Range'])
@@ -296,6 +427,8 @@ class Handler(BaseHTTPRequestHandler):
             if b<a: self.send_error(416); return
             status=206
         self.send_response(status); self.send_header('Content-Type',content_type); self.send_header('Accept-Ranges','bytes'); self.send_header('Content-Length',str(b-a+1))
+        if download:
+            self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + quote(download, safe=''))
         if status==206: self.send_header('Content-Range',f'bytes {a}-{b}/{size}')
         self.end_headers()
         with path.open('rb') as f:
@@ -355,7 +488,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception: path.unlink(missing_ok=True); raise
             else:
                 d=self.body()
-                if p=='/api/lab/run': result=lab_create(d)
+                if p.startswith('/api/clip-library/'): result=library_action(p.rsplit('/',1)[-1],d)
+                elif p=='/api/lab/run': result=lab_create(d)
                 elif p=='/api/lab/cancel':
                     with LOCK:
                         result=lookup('lab_jobs',d.get('id'))

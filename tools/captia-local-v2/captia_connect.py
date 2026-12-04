@@ -194,6 +194,7 @@ def main():
             parser.error(str(error))
         print("Biblioteca de CAPTIA LOCAL vinculada.", flush=True)
     atexit.register(production.close)
+    backoff = 2
     while True:
         try:
             job = poll({}).get("job")
@@ -207,13 +208,17 @@ def main():
                     outcome, progress = "failed", 0
                     result = {"message": "No se completó la operación. Comprueba la fuente y el motor local."}
                 poll({"job": job["id"], "status": outcome, "progress": progress, "result": result})
+            backoff = 2
         except HTTPError as error:
             if error.code in (401, 403):
                 raise SystemExit("Credencial inválida o revocada") from None
             print(f"CAPTIA CLOUD devolvió HTTP {error.code}", file=sys.stderr)
+            if error.code == 429:
+                supplied = error.headers.get("Retry-After", "")
+                backoff = max(min(backoff * 2, 60), min(int(supplied), 300) if supplied.isdecimal() else 0)
         except OSError:
             print("Conexión con CAPTIA CLOUD interrumpida", file=sys.stderr)
-        time.sleep(2)
+        time.sleep(backoff)
 
 
 if __name__ == "__main__":

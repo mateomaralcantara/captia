@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import { connectRequest } from "@/lib/connect";
+import { ConnectRateLimit, connectRequest } from "@/lib/connect";
 import { accessToken } from "@/lib/server";
 
 const headers = { "Cache-Control": "no-store" };
@@ -35,6 +35,11 @@ export async function POST(request: Request) {
     const response = await connectRequest(org, { action: "enqueue", operation: "workspace", device, endpoint, method, data });
     return Response.json({ job: response.jobId }, { status: 202, headers });
   } catch (error) {
+    if (error instanceof ConnectRateLimit) {
+      return Response.json({ error: error.message }, {
+        status: 429, headers: { ...headers, "Retry-After": error.retryAfter ?? "5" },
+      });
+    }
     return errorResponse(error instanceof Error ? error.message : "CAPTIA CONNECT no está disponible.", 503);
   }
 }

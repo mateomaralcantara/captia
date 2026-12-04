@@ -14,12 +14,14 @@ from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler
 from captia_harness import NoRedirect
 
-READ = {"/api/state", "/api/monseo/state", "/api/lab/catalog", "/api/publisher", "/api/harness"}
+READ = {"/api/state", "/api/monseo/state", "/api/lab/catalog", "/api/publisher", "/api/harness",
+        "/api/clip-library", "/api/clip-library/agents"}
 WRITE = {
     "/api/render", "/api/clipper", "/api/idea",
     *("/api/studio/" + name for name in ("save", "export", "cancel")),
     *("/api/lab/" + name for name in ("run", "cancel")),
     *("/api/clipper-pro/" + name for name in ("run", "cancel", "import")),
+    *("/api/clip-library/" + name for name in ("refresh", "previews", "edit", "duplicate")),
     *("/api/harness/" + name for name in ("run", "review", "cancel")),
     *("/api/monseo/" + name for name in ("channel", "source", "opportunity", "metric", "experiment",
                                         "memory", "enqueue", "stop", "review", "cancel", "retry")),
