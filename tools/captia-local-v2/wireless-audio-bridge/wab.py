@@ -12,7 +12,7 @@ import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-from sessions import State, WabError
+from sessions import MODES, State, WabError
 
 ROOT = pathlib.Path(__file__).resolve().parent
 PORT = int(os.environ.get('CAPTIA_PORT', '8766'))
@@ -126,7 +126,7 @@ def handler(state, mobile, cloud_origin=None, cloud_code=None):
             })
             assets['/rtc.js'] = ('rtc.js', 'text/javascript')
             if not mobile and path == '/health':
-                return self.reply(200, {'version': 3, 'host': state.host, 'port': state.lan_port, 'slots': state.slots})
+                return self.reply(200, {'version': 4, 'modes': list(MODES), 'host': state.host, 'port': state.lan_port, 'slots': state.slots})
             if path not in assets:
                 return self.reply(404, {'error': 'Ruta inexistente'})
             file, content_type = assets[path]

@@ -16,6 +16,41 @@
     // Save before claiming so a lost claim response can be retried with the same identity.
     localStorage.setItem(key, device);
     const tab = crypto.randomUUID();
+    const outbound = new MediaStream();
+    let mode, camera = 'idle';
+    const hasAudio = () => mode !== 'video';
+    const hasVideo = () => mode !== 'audio';
+    const label = () => ({audio: 'micrófono', video: 'cámara', audiovisual: 'cámara y micrófono'})[mode];
+    const videoTrack = () => input?.getVideoTracks()[0];
+    const audioTrack = () => graph?.output.stream.getAudioTracks()[0];
+
+    function updateCaptureUi() {
+        for (const [button, track, disableText, enableText] of [
+            [el('toggleVideo'), videoTrack(), 'Desactivar cámara', 'Activar cámara'],
+            [el('toggleAudio'), audioTrack(), 'Silenciar micrófono', 'Reactivar micrófono'],
+        ]) {
+            button.disabled = !track;
+            button.textContent = track?.enabled ? disableText : enableText;
+            button.setAttribute('aria-pressed', String(Boolean(track?.enabled)));
+        }
+        el('preview').hidden = !videoTrack()?.enabled;
+        const active = [camera === 'capturing' && 'video', mic === 'capturing' && 'audio'].filter(Boolean);
+        const tracks = videoTrack()?.getSettings();
+        const resolution = tracks?.width && tracks?.height ? ` · ${tracks.width} × ${tracks.height}` : '';
+        el('transmission').textContent = active.length
+            ? (peer?.connectionState === 'connected' ? 'Transmitiendo ' : 'Captura local: ') + active.join(' + ') + resolution : '';
+    }
+
+    function configureMode(next) {
+        if (mode === next) return;
+        mode = next;
+        el('title').textContent = 'CAPTIA WAB · ' + label();
+        el('start').textContent = 'Autorizar y activar ' + label();
+        el('stop').textContent = 'Detener ' + label();
+        el('videoControls').hidden = !hasVideo();
+        el('audioControls').hidden = !hasAudio();
+        el('deviceName').value = localStorage.getItem('wab.deviceName') || '';
+    }
     const post = (path, data, credential) => wabPost('', path, {id, ...data}, credential);
     let transport, boot, peer, epoch, input, graph, mic = 'idle', ack, gain = 1;
     let receiver = false, terminal = false, generation = 0, consent = false;
@@ -26,6 +61,7 @@
         peer?.close();
         peer = null;
         epoch = null;
+        updateCaptureUi();
     }
 
     function stopCapture() {
@@ -34,7 +70,10 @@
         input?.getTracks().forEach(track => track.stop());
         graph?.context.close().catch(() => {});
         graph = input = null;
-        mic = 'idle';
+        el('preview').srcObject = null;
+        camera = mic = 'idle';
+        for (const id of ['facing', 'resolution', 'device', 'processing']) el(id).disabled = false;
+        updateCaptureUi();
         el('meter').value = -60;
         el('stop').disabled = true;
         el('start').disabled = terminal || !receiver;
@@ -42,8 +81,8 @@
 
     async function attachTrack(target = peer) {
         if (!target) return;
-        const sender = target.getTransceivers().find(item => item.receiver.track.kind === 'audio')?.sender;
-        if (sender) await sender.replaceTrack(graph?.output.stream.getAudioTracks()[0] || null);
+        await Promise.all(target.getTransceivers().map(({sender, receiver}) =>
+            sender.replaceTrack((receiver.track.kind === 'audio' ? audioTrack() : videoTrack()) || null)));
     }
 
     function stopAndDetach() {
@@ -55,7 +94,7 @@
         if (graph !== current) return;
         current.analyser.getFloatTimeDomainData(current.samples);
         const peak = current.samples.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
-        el('meter').value = Math.max(-60, 20 * Math.log10(peak));
+        el('meter').value = audioTrack()?.enabled ? Math.max(-60, 20 * Math.log10(peak)) : -60;
         requestAnimationFrame(() => measure(current));
     }
 
@@ -65,17 +104,25 @@
         consent = true;
         el('start').disabled = true;
         el('stop').disabled = false;
-        mic = 'permission';
+        if (hasAudio()) mic = 'permission';
+        if (hasVideo()) camera = 'permission';
         captureError = '';
         let context;
         try {
             const deviceId = el('device').value;
             const processing = el('processing').checked;
-            context = new AudioContext();
-            await context.resume();
-            if (request !== generation) return;
+            if (hasAudio()) {
+                context = new AudioContext();
+                // Resume in the explicit user gesture, before awaiting the permission prompt.
+                context.resume().catch(() => {});
+            }
             const stream = await navigator.mediaDevices.getUserMedia({
-                audio: {
+                video: hasVideo() && {
+                    facingMode: {ideal: el('facing').value},
+                    height: {ideal: Number(el('resolution').value)},
+                    frameRate: {ideal: 30, max: 30},
+                },
+                audio: hasAudio() && {
                     ...(deviceId ? {deviceId: {exact: deviceId}} : {}),
                     echoCancellation: processing, noiseSuppression: processing, autoGainControl: false,
                 },
@@ -85,32 +132,47 @@
                 return;
             }
             input = stream;
-            const track = input.getAudioTracks()[0];
-            const level = context.createGain();
-            const analyser = context.createAnalyser();
-            const output = context.createMediaStreamDestination();
-            level.gain.value = gain;
-            context.createMediaStreamSource(input).connect(level).connect(analyser).connect(output);
-            graph = {context, level, analyser, output, samples: new Float32Array(analyser.fftSize)};
-            track.onended = () => {
-                stopAndDetach();
-                mic = 'permission';
-                status('Captura interrumpida. Pulsa Autorizar y activar micrófono.');
-            };
-            track.onmute = () => { mic = 'permission'; };
-            track.onunmute = () => { if (graph) mic = graph.output.stream.getAudioTracks()[0].enabled ? 'capturing' : 'muted'; };
-            context.onstatechange = () => {
-                if (graph?.context === context && context.state !== 'running') {
+            for (const id of ['facing', 'resolution', 'device', 'processing']) el(id).disabled = true;
+            if (hasVideo()) {
+                el('preview').srcObject = new MediaStream([videoTrack()]);
+                camera = videoTrack().muted ? 'permission' : 'capturing';
+                videoTrack().onmute = () => { camera = 'permission'; updateCaptureUi(); };
+                videoTrack().onunmute = () => { camera = videoTrack().enabled ? 'capturing' : 'muted'; updateCaptureUi(); };
+                videoTrack().onended = () => {
+                    stopAndDetach();
+                    status('Cámara interrumpida. Autoriza la captura de nuevo.');
+                };
+            }
+            if (hasAudio()) {
+                const track = input.getAudioTracks()[0];
+                const level = context.createGain();
+                const analyser = context.createAnalyser();
+                const output = context.createMediaStreamDestination();
+                level.gain.value = gain;
+                context.createMediaStreamSource(input).connect(level).connect(analyser).connect(output);
+                graph = {context, level, analyser, output, samples: new Float32Array(analyser.fftSize)};
+                track.onended = () => {
                     stopAndDetach();
                     mic = 'permission';
-                    status('Captura suspendida. Pulsa Autorizar y activar micrófono.');
-                }
-            };
+                    status('Captura interrumpida. Pulsa Autorizar y activar micrófono.');
+                };
+                track.onmute = () => { mic = 'permission'; };
+                track.onunmute = () => { if (graph) mic = graph.output.stream.getAudioTracks()[0].enabled ? 'capturing' : 'muted'; };
+                context.onstatechange = () => {
+                    if (graph?.context === context && context.state !== 'running') {
+                        stopAndDetach();
+                        mic = 'permission';
+                        status('Captura suspendida. Pulsa Autorizar y activar micrófono.');
+                    }
+                };
+                mic = track.muted ? 'permission' : 'capturing';
+                measure(graph);
+            }
             await attachTrack();
             if (request !== generation) return;
-            mic = track.muted ? 'permission' : 'capturing';
-            status('Captura autorizada. Esperando recepción en Cinema Recorder.');
-            measure(graph);
+            updateCaptureUi();
+            status('Captura autorizada.');
+            if (!hasAudio()) return;
             const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
             if (request !== generation) return;
             const select = el('device');
@@ -121,11 +183,16 @@
         } catch (error) {
             if (request !== generation) return;
             stopAndDetach();
-            mic = 'error';
-            captureError = error.name === 'NotAllowedError' ? 'Permiso de micrófono denegado en el teléfono.' :
-                error.name === 'NotFoundError' ? 'El navegador del teléfono no encontró la entrada de audio.' :
-                `El teléfono informó un error de captura (${error.name || 'Error'}).`;
-            status('No se pudo activar el micrófono. ' + error.message);
+            if (hasAudio()) mic = 'error';
+            if (hasVideo()) camera = 'error';
+            const diagnostics = {
+                NotAllowedError: 'Revisa los permisos de ' + label() + ' del sitio y del sistema.',
+                NotFoundError: 'Falta un dispositivo requerido para ' + label() + '.',
+                NotReadableError: 'Comprueba si otra aplicación está usando el dispositivo.',
+                OverconstrainedError: 'Elige otra entrada o resolución.',
+            };
+            captureError = diagnostics[error.name] || `Error de captura (${error.name || 'Error'}).`;
+            status(captureError);
         } finally {
             if (graph?.context !== context) context?.close().catch(() => {});
         }
@@ -133,8 +200,25 @@
 
     el('stop').onclick = () => {
         stopAndDetach();
-        status('Micrófono detenido.');
+        status('Captura detenida.');
     };
+
+    el('deviceName').onchange = () => localStorage.setItem('wab.deviceName', el('deviceName').value.trim());
+    el('toggleVideo').onclick = () => {
+        const track = videoTrack();
+        if (!track) return;
+        track.enabled = !track.enabled;
+        camera = track.enabled ? (track.muted ? 'permission' : 'capturing') : 'muted';
+        updateCaptureUi();
+    };
+    function setMicEnabled(enabled) {
+        const track = audioTrack();
+        if (!track) return;
+        track.enabled = enabled;
+        mic = enabled ? (input.getAudioTracks()[0].muted ? 'permission' : 'capturing') : 'muted';
+        updateCaptureUi();
+    }
+    el('toggleAudio').onclick = () => setMicEnabled(!audioTrack()?.enabled);
 
     function execute(command) {
         let ok = true, message = 'Confirmado por el teléfono.';
@@ -142,6 +226,7 @@
         switch (command.name) {
             case 'REQUEST_MIC_START':
                 ok = Boolean(track && ['capturing', 'muted'].includes(mic));
+                if (ok && mode === 'audiovisual') setMicEnabled(true);
                 if (!ok) {
                     if (!input && !consent) mic = 'permission';
                     message = 'Pulsa Autorizar y activar micrófono en el teléfono.';
@@ -150,15 +235,15 @@
                 }
                 break;
             case 'MIC_STOP':
-                stopAndDetach();
+                if (mode === 'audiovisual') setMicEnabled(false);
+                else stopAndDetach();
                 status('Micrófono detenido desde Cinema Recorder.');
                 break;
             case 'MIC_MUTE':
             case 'MIC_UNMUTE':
                 ok = Boolean(track && ['capturing', 'muted'].includes(mic));
                 if (ok) {
-                    track.enabled = command.name === 'MIC_UNMUTE';
-                    mic = track.enabled ? 'capturing' : 'muted';
+                    setMicEnabled(command.name === 'MIC_UNMUTE');
                 } else message = 'El teléfono requiere autorización local.';
                 break;
             case 'SET_GAIN':
@@ -192,12 +277,16 @@
             if (peer !== current) return;
             if (current.connectionState === 'connected') status('Conectado a Cinema Recorder.');
             if (current.connectionState === 'failed') closePeer();
+            updateCaptureUi();
         };
         try {
             await current.setRemoteDescription(signal.offer);
             // Dedicated sendonly transceiver, even before capturing, permits later
             // replaceTrack without a new offer or remote permission prompt.
-            current.getTransceivers()[0].direction = 'sendonly';
+            for (const transceiver of current.getTransceivers()) {
+                transceiver.direction = 'sendonly';
+                transceiver.sender.setStreams(outbound);
+            }
             await attachTrack(current);
             await current.setLocalDescription(await current.createAnswer());
             await wabGather(current);
@@ -240,11 +329,12 @@
             if (lease.boot !== boot) closePeer();
             boot = lease.boot;
             transport = lease.transport;
+            configureMode(lease.mode || 'audio');
             if (link && location.hash) {
                 sessionStorage.setItem('wab.microphone', id);
-                history.replaceState(null, '', location.pathname + '?mic=' + id);
+                history.replaceState(null, '', location.pathname + '?mic=' + id + (mode === 'audio' ? '' : '&mode=' + mode));
             }
-            const signal = await post('/signal', {mic, ack, capture_error: mic === 'error' ? captureError : ''}, transport);
+            const signal = await post('/signal', {mic, camera, ack, device_name: el('deviceName').value.trim(), capture_error: captureError}, transport);
             if (terminal) break;
             lastContact = performance.now();
             receiver = signal.receiver && !signal.paused;
@@ -252,7 +342,8 @@
             el('start').disabled = !receiver || Boolean(input) || consent;
             if (signal.command?.id && signal.command.id !== ack?.id) ack = execute(signal.command);
             if (!receiver) status(signal.paused ? 'Desconectado temporalmente desde Cinema Recorder.' : 'Vinculado. Esperando Cinema Recorder.');
-            else if (mic === 'idle' && !ack) status('Vinculado. Puedes activar el micrófono cuando quieras.');
+            else if (mic === 'idle' && camera === 'idle' && !ack) status('Vinculado. Puedes autorizar ' + label() + '.');
+            updateCaptureUi();
             await negotiate(signal);
         } catch (error) {
             if ([403, 410].includes(error.status)) terminate();

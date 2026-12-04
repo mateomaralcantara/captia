@@ -1,4 +1,4 @@
-﻿CAPTIA WAB 3.0
+﻿CAPTIA WAB 4.0
 
 1. Inicia CAPTIA con .\INICIAR-CAPTIA.ps1. En otra terminal ejecuta .\wireless-audio-bridge\INICIAR-WAB.ps1. Si hay más de una IPv4 privada, selecciona la del adaptador de la red compartida con el teléfono.
 2. Transfiere al teléfono únicamente el certificado público CAPTIA-WAB-CA.crt cuya ruta imprime WAB. Instálalo como CA local de confianza. En iOS, instala el perfil y habilita confianza plena en Ajustes > General > Información > Ajustes de confianza de certificados.
@@ -18,3 +18,12 @@ Cinema Recorder Cloud con teléfonos en la LAN
 3. En Wireless Microphone Studio, escribe el código de la consola y pulsa «Conectar con WAB local». En Chrome o Edge, concede al sitio el acceso a aplicaciones de este dispositivo o a la red local cuando el navegador lo solicite. Si el navegador o su política bloquea loopback, abre Cinema Recorder Local en http://127.0.0.1:8766/recorder-pro. Cierra la otra pestaña receptora si WAB indica que ya hay una activa.
 4. Instala y verifica el certificado público según el paso 2 de la guía local. Crea un espacio con «Vincular teléfono» por cada móvil. Escanea su QR, confirma que el enlace HTTPS abre sin advertencias y autoriza el micrófono desde el teléfono. Comprueba el medidor individual, ajusta ganancia y marca «Incluir en grabación» para cada fuente que quieres oír en el programa. Para archivos independientes, marca «Grabar pista ISO» en las fuentes elegidas. El programa guarda video y mezcla de audio, y Cinema ofrece las pistas ISO aparte.
 5. Diagnóstico: 8768 sigue escuchando únicamente en loopback, 8767 es HTTPS en la IPv4 privada seleccionada y los pares WebRTC usan la red compartida. Si no aparece el QR, comprueba el diagnosticador, el permiso loopback del navegador y que el origen coincide. Si aparece el QR pero no llega señal, comprueba la confianza TLS del teléfono, el permiso de micrófono y que el Wi-Fi permite tráfico entre clientes. El modo Cloud conserva el transporte LAN. La infraestructura actual no incluye una ruta de audio para teléfonos en redes distintas.
+
+
+MODALIDADES WAB 4
+
+- Elige Cámara inalámbrica, Micrófono inalámbrico o Cámara + micrófono en Cinema Recorder. Genera un QR por teléfono. Una vinculación ocupa un espacio y dura 24 horas. Cada QR se muestra en su tarjeta y se puede descargar, ampliar, copiar, renovar o revocar.
+- El teléfono pide permiso al pulsar Autorizar. En modo combinado pide ambas entradas en una sola solicitud. Selecciona la cámara y la resolución preferidas antes de autorizar. Para cambiar de entrada, det?n la captura y vuelve a autorizar con la nueva selección. La resolución efectiva depende del navegador y aparece en el teléfono.
+- Selecciona una cámara inalámbrica en Cámara 1 o Cámara 2 y activa esa fuente. Cada micrófono tiene ganancia, volumen, inclusi?n, silencio y monitorización en su tarjeta. Usa auriculares al monitorizar. Puedes habilitar una pista ISO de audio y otra de video por separado en Configuración avanzada.
+- WAB recupera la señalización y negocia nuevamente ante una pérdida de transporte. Cuando se pierde el permiso, el receptor queda fuera de línea o se supera el tiempo de seguridad, vuelve a autorizar en el teléfono. Los valores RTT ICE son tiempos de ida y vuelta de la conexi?n.
+- Cinema Recorder Cloud se conecta al mismo WAB de la computadora. Tras actualizar los archivos, reinicia WAB con el origen Cloud autorizado. Tel?fono y computadora deben poder comunicarse por la red local.

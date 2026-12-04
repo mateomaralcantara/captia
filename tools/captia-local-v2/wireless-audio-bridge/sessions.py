@@ -15,6 +15,8 @@ COMMANDS = {
     'REQUEST_STATUS', 'RECONNECT', 'HEARTBEAT', 'REVOKE_SESSION',
 }
 MIC_STATES = {'idle', 'permission', 'capturing', 'muted', 'error'}
+MODES = {'audio': 'Micrófono inalámbrico', 'video': 'Cámara inalámbrica',
+         'audiovisual': 'Cámara + micrófono'}
 LEASE = 8
 
 
@@ -67,17 +69,18 @@ class State:
     def pairing_key(self, record):
         return hmac.new(self.key, record['session_id'].encode(), 'sha256').hexdigest()
 
-    def create(self, previous, now):
+    def create(self, previous, now, mode='audio'):
+        mode = previous.get('mode', 'audio') if previous else mode
         record = {
             'microphone_id': previous['microphone_id'] if previous else uuid.uuid4().hex,
-            'session_id': uuid.uuid4().hex,
+            'session_id': uuid.uuid4().hex, 'mode': mode,
             'device_id': None, 'authorized_device': None, 'created_at': now,
             'expires_at': now + self.ttl, 'last_seen_at': None, 'revoked_at': None,
             'slot_created_at': previous.get('slot_created_at', previous['created_at']) if previous else now,
             'connection_status': 'waiting', 'microphone_status': 'idle', 'history': [],
             'host': self.host, 'port': self.lan_port, 'paused': False,
             'audio_configuration': previous['audio_configuration'] if previous else {
-                'name': 'Micrófono inalámbrico', 'gain': 1, 'included': True, 'muted': False,
+                'name': MODES[mode], 'gain': 1, 'included': True, 'muted': False,
                 'position': 0,
             },
         }
@@ -121,13 +124,17 @@ class State:
         lifecycle = self.lifecycle(record, now)
         result = {key: value for key, value in record.items()
                   if key not in {'pairing_token_hash', 'authorized_device', 'pairing_qr'}}
-        result.update(lifecycle=lifecycle, paused=record.get('paused', False),
+        result.update(mode=record.get('mode', 'audio'), camera_status=runtime.get('camera', 'idle'),
+                      lifecycle=lifecycle, paused=record.get('paused', False),
                       answer=runtime.get('answer'), epoch=runtime.get('epoch'),
                       result=runtime.get('result'), capture_error=runtime.get('capture_error', ''),
                       online=bool(runtime.get('device_tab')),
+                      device_name=runtime.get('device_name', ''),
                       microphone_status=runtime.get('mic', 'idle'))
         if lifecycle == 'valid':
-            result['url'] = f"https://{record['host']}:{record.get('port', 8767)}/#{mid}.{self.pairing_key(record)}"
+            mode = result['mode']
+            query = '' if mode == 'audio' else f'?mode={mode}'
+            result['url'] = f"https://{record['host']}:{record.get('port', 8767)}/{query}#{mid}.{self.pairing_key(record)}"
             if client_session != record['session_id']:
                 if 'pairing_qr' not in record:
                     record['pairing_qr'] = self.qr(result['url'])
@@ -173,9 +180,16 @@ class State:
         mid = data.get('id')
         record = records.get(mid) if isinstance(mid, str) else None
         if path == '/add':
+            mode = data.get('mode', 'audio')
+            if not isinstance(mode, str) or mode not in MODES:
+                raise WabError(400, 'Modalidad de vinculación inválida')
             if len(records) >= self.slots:
-                raise WabError(409, 'Límite de espacios alcanzado. Renueva un espacio existente.')
-            return self.snapshot(self.create(None, now), now, None)
+                reusable = [item for item in records.values() if self.lifecycle(item, now) != 'valid']
+                if not reusable:
+                    raise WabError(409, 'Límite de espacios alcanzado. Renueva o revoca un espacio existente.')
+                oldest = min(reusable, key=lambda item: item['expires_at'])
+                self.db.execute('DELETE FROM microphones WHERE id = ?', (oldest['microphone_id'],))
+            return self.snapshot(self.create(None, now, mode), now, None)
         if not record:
             raise WabError(404, 'Micrófono inexistente')
         if data.get('session') != record['session_id']:
@@ -189,12 +203,13 @@ class State:
             return {'ok': True}
         if path == '/config':
             config = record['audio_configuration']
-            for field in ['name', 'gain', 'included', 'muted', 'position']:
+            for field in ['name', 'gain', 'volume', 'included', 'muted', 'position']:
                 if field in data:
                     value = data[field]
                     valid = (
                         (field == 'name' and isinstance(value, str) and 0 < len(value.strip()) <= 80)
                         or (field in {'included', 'muted'} and type(value) is bool)
+                        or (field == 'volume' and type(value) in {int, float} and 0 <= value <= 1)
                         or (field == 'gain' and type(value) in {int, float} and 0 <= value <= 2)
                         or (field == 'position' and type(value) is int and -100000 <= value <= 100000)
                     )
@@ -265,7 +280,7 @@ class State:
             record['last_seen_at'] = now
             self.event(record, 'online', now)
             self.save(record)
-            return {'transport': runtime['transport'], 'boot': self.boot, 'remaining_ms': (record['expires_at'] - now) * 1000}
+            return {'mode': record.get('mode', 'audio'), 'transport': runtime['transport'], 'boot': self.boot, 'remaining_ms': (record['expires_at'] - now) * 1000}
         transport = runtime.get('transport')
         if (not transport or runtime['transport_until'] <= now
                 or not hmac.compare_digest(credential, transport)):
@@ -278,10 +293,17 @@ class State:
             return {'ok': True}
         if path == '/signal':
             mic = data.get('mic')
-            if isinstance(mic, str) and mic in MIC_STATES:
+            mode = record.get('mode', 'audio')
+            name = data.get('device_name')
+            if isinstance(name, str):
+                runtime['device_name'] = name.strip()[:80]
+            camera = data.get('camera')
+            if mode != 'audio' and isinstance(camera, str) and camera in MIC_STATES:
+                runtime['camera'] = camera
+            error = data.get('capture_error')
+            runtime['capture_error'] = (error[:160] if 'error' in (mic, camera) and isinstance(error, str) else '')
+            if mode != 'video' and isinstance(mic, str) and mic in MIC_STATES:
                 runtime['mic'] = mic
-                error = data.get('capture_error')
-                runtime['capture_error'] = error[:160] if mic == 'error' and isinstance(error, str) else ''
                 if record['microphone_status'] != mic:
                     record['microphone_status'] = mic
                     self.save(record)

@@ -13,13 +13,42 @@
         return;
     }
     const base = $('wabServiceLink').href.replace(/\/$/, '');
-    const cloud = Boolean($('captia-cloud-context'));
+    const cloudContext = $('captia-cloud-context');
+    const cloud = Boolean(cloudContext);
+    if (cloudContext?.dataset.mfaBlocked === 'true' || cloudContext?.dataset.org === '') {
+        $('wabStatus').textContent = 'Selecciona una organización y completa la autenticación requerida.';
+        $('wabStart').disabled = true;
+        return;
+    }
     const owner = crypto.randomUUID();
     const cards = new Map();
+    const modes = {
+        audio: 'Micrófono inalámbrico',
+        video: 'Cámara inalámbrica',
+        audiovisual: 'Cámara + micrófono',
+    };
+    const groups = new Map();
+    for (const mode of ['video', 'audio', 'audiovisual']) {
+        const group = document.createElement('section');
+        group.className = 'panel';
+        const title = document.createElement('h3');
+        title.textContent = modes[mode];
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = mode === 'audio' ? 'wabAdd' : 'wabAdd-' + mode;
+        button.dataset.wabMode = mode;
+        button.disabled = true;
+        button.textContent = mode === 'audio' ? 'Vincular teléfono' : 'Generar QR · ' + modes[mode];
+        const devices = document.createElement('div');
+        group.append(title, button, devices);
+        $('wabCards').append(group);
+        groups.set(mode, {button, devices});
+    }
     const qrCenter = window.captiaQr;
-    const add = $('wabAdd'), retry = $('wabRetry'), status = $('wabStatus');
+    const retry = $('wabRetry'), status = $('wabStatus');
     const startService = $('wabStart');
     let wake, adding = false, addError = '', cloudCode = '', recovering = false;
+    let supportedModes = [];
     let operatorToken, boot, online = false, closed = false, slots = 0, lastPoll = 0;
     const api = (path, data = {}) => wabPost(base, path, {owner, ...data}, operatorToken, cloud ? 'loopback' : undefined);
     const diagnostic = message => { $('wabDiagnostic').textContent = message; };
@@ -65,7 +94,9 @@
 
     function closePeer(card) {
         const peer = card.peer;
-        card.peer = card.track = card.epoch = null;
+        card.peer = card.track = card.videoTrack = card.epoch = null;
+        card.videoPackets = card.lastVideoPacket = 0;
+        card.videoReceiving = false;
         card.pollingPeer = null;
         card.receiving = false;
         card.packets = 0;
@@ -79,6 +110,7 @@
         }
         if (peer) $('wabStudio').dispatchEvent(new CustomEvent('wab-transport-closed', {detail: card.key}));
         disconnect(card.key);
+        disconnect(card.videoKey);
         peer?.close();
     }
 
@@ -89,7 +121,7 @@
         const audible = online && card.item.lifecycle === 'valid' &&
             performance.now() < card.deadline && card.peer?.connectionState === 'connected' &&
             card.receiving && !card.track?.muted && card.item.microphone_status === 'capturing' && !cfg.muted;
-        node.gain.gain.value = cfg.gain;
+        node.gain.gain.value = cfg.gain * (cfg.volume ?? 1);
         node.recordGate.gain.value = Number(audible && cfg.included);
         node.monitorGate.gain.value = Number(audible && card.ui.monitor.checked);
     }
@@ -97,14 +129,29 @@
     async function measureTransport(card, peer) {
         const stats = await peer.getStats();
         if (card.peer !== peer) return;
-        const audioStats = [...stats.values()].find(report =>
-            report.type === 'inbound-rtp' && (report.kind || report.mediaType) === 'audio');
+        const reports = [...stats.values()];
+        const inbound = kind => reports.find(report =>
+            report.type === 'inbound-rtp' && (report.kind || report.mediaType) === kind);
+        const audioStats = inbound('audio');
+        const videoStats = inbound('video');
         const pair = stats.get([...stats.values()].find(report =>
             report.type === 'transport')?.selectedCandidatePairId);
         const now = performance.now();
         if (audioStats?.packetsReceived > card.packets) {
             card.packets = audioStats.packetsReceived;
             card.lastPacket = now;
+        }
+        if (videoStats?.packetsReceived > card.videoPackets) {
+            card.videoPackets = videoStats.packetsReceived;
+            card.lastVideoPacket = now;
+        }
+        card.videoReceiving = Boolean(card.lastVideoPacket && now - card.lastVideoPacket < 3000);
+        const received = videoStats || audioStats;
+        card.quality = received?.frameWidth
+            ? `${received.frameWidth} × ${received.frameHeight} · ${received.framesPerSecond ?? '—'} fps` : '';
+        if (received?.packetsLost >= 0 && received.packetsReceived) {
+            const lost = 100 * received.packetsLost / (received.packetsReceived + received.packetsLost);
+            card.quality = [card.quality, `${lost.toFixed(1)} % pérdida RTP`].filter(Boolean).join(' · ');
         }
         card.receiving = Boolean(card.lastPacket && now - card.lastPacket < 3000);
         card.rtt = Number.isFinite(pair?.currentRoundTripTime)
@@ -117,9 +164,25 @@
         card.peer = peer;
         card.connectBy = performance.now() + 15000;
         try {
-            peer.addTransceiver('audio', {direction: 'recvonly'});
-            peer.ontrack = ({track}) => {
+            if (card.item.mode !== 'video') peer.addTransceiver('audio', {direction: 'recvonly'});
+            if (card.item.mode !== 'audio') peer.addTransceiver('video', {direction: 'recvonly'});
+            peer.ontrack = ({track, streams: remoteStreams}) => {
                 if (card.peer !== peer) return;
+                if (track.kind === 'video') {
+                    if (card.videoTrack) return;
+                    card.videoTrack = track;
+                    const stream = new MediaStream([track]);
+                    streams[card.videoKey] = stream;
+                    const playback = document.createElement('video');
+                    playback.className = 'hiddenvideo';
+                    playback.muted = playback.playsInline = true;
+                    playback.srcObject = remoteStreams[0] || stream;
+                    document.body.append(playback);
+                    videos[card.videoKey] = playback;
+                    playback.play().catch(error => { if (card.peer === peer) card.error = error.message; });
+                    return;
+                }
+                if (card.track) return;
                 ensureAudio();
                 const stream = new MediaStream([track]);
                 // Keep Chromium's remote media renderer pulling the track.
@@ -177,13 +240,14 @@
     }
 
     function addCard(item) {
-        const card = {item, key: 'wab-' + item.microphone_id, retryAt: 0, packets: 0};
+        const card = {item, key: 'wab-' + item.microphone_id, videoKey: 'wab-video-' + item.microphone_id,
+            retryAt: 0, packets: 0, videoPackets: 0};
         const panel = document.createElement('article');
         panel.className = 'panel';
         panel.innerHTML = `
             <h3 data-ui="title"></h3>
             <p data-ui="state"></p>
-            <img data-ui="qr" width="180" height="180" alt="QR de vinculación del micrófono" hidden>
+            <img data-ui="qr" width="180" height="180" alt="QR de vinculación del teléfono" hidden>
             <p data-ui="expiry"></p>
             <input data-ui="url" aria-label="Enlace de vinculación" readonly hidden>
             <button type="button" data-ui="copy">Copiar enlace</button>
@@ -198,7 +262,7 @@
             </div>
             <p data-ui="qrStatus" role="status"></p>
             <details open>
-                <summary>Controles del micrófono</summary>
+                <summary>Controles del teléfono</summary>
                 <div class="row">
                     <button type="button" data-ui="start">Activar micrófono</button>
                     <button type="button" data-ui="stop">Desactivar micrófono</button>
@@ -209,6 +273,9 @@
                 <label><input data-ui="include" data-wab-include type="checkbox"> Incluir en grabación</label>
                 <label><input data-ui="monitor" type="checkbox"> Monitorizar con auriculares</label>
                 <label>Ganancia <input data-ui="gain" type="range" min="0" max="2" step=".01"></label>
+                <label>Volumen <input data-ui="volume" type="range" min="0" max="1" step=".01"></label>
+                <p data-ui="tracks"></p>
+                <p data-ui="device"></p>
                 <meter data-ui="level" aria-label="Nivel del micrófono en dBFS" min="-60" max="0" low="-45" high="-6"></meter>
                 <canvas data-ui="wave" width="240" height="40" aria-label="Forma de onda en tiempo real"></canvas>
                 <p data-ui="latency"></p>
@@ -216,7 +283,8 @@
                     <summary>Configuración avanzada</summary>
                     <label>Nombre <input data-ui="name" maxlength="80"></label>
                     <label>Orden <input data-ui="position" type="number" min="-100000" max="100000"></label>
-                    <label><input data-ui="iso" class="isoPick" type="checkbox"> Grabar pista ISO</label>
+                    <label><input data-ui="iso" class="isoPick" type="checkbox"> Grabar audio ISO</label>
+                    <label><input data-ui="videoIso" class="isoPick" type="checkbox"> Grabar video ISO</label>
                     <button type="button" data-ui="status">Consultar teléfono</button>
                     <button type="button" data-ui="renew">Renovar código QR</button>
                     <button type="button" data-ui="revoke">Revocar vinculación</button>
@@ -230,6 +298,12 @@
         qrCenter?.bind(card, () => validQr(card));
         ui.qrActions.hidden = !qrCenter;
         ui.iso.value = card.key;
+        ui.videoIso.value = card.videoKey;
+        ui.videoIso.parentElement.hidden = item.mode === 'audio';
+        if (item.mode === 'video') {
+            for (const field of ['start', 'stop', 'mute', 'level', 'wave']) ui[field].hidden = true;
+            for (const field of ['include', 'monitor', 'gain', 'volume', 'iso']) ui[field].parentElement.hidden = true;
+        }
         ui.copy.onclick = async () => {
             if (!validQr(card)) return;
             const {url, session_id: session} = card.item;
@@ -263,7 +337,7 @@
             catch (error) { ui.monitor.checked = false; card.error = error.message; }
             route(card);
         };
-        for (const field of ['name', 'gain', 'position']) {
+        for (const field of ['name', 'gain', 'volume', 'position']) {
             ui[field].onchange = () => change(card, '/config',
                 {[field]: field === 'name' ? ui[field].value.trim() : Number(ui[field].value)});
         }
@@ -278,17 +352,43 @@
         return card;
     }
 
+    function updateCameraSources(card) {
+        if (card.item.mode === 'audio') return;
+        for (const id of ['cam1select', 'cam2select']) {
+            const select = $(id);
+            let option = Array.from(select.options).find(entry => entry.value === card.videoKey);
+            if (!validQr(card) || !card.item.device_id) { option?.remove(); continue; }
+            if (!option) {
+                option = new Option('', card.videoKey);
+                select.add(option);
+            }
+            option.textContent = card.item.audio_configuration.name + ' · ' +
+                (card.item.device_name || card.item.device_id.slice(0, 8));
+        }
+    }
+
     function render(card) {
         const {item, ui} = card, cfg = item.audio_configuration;
         const valid = validQr(card);
         const connected = card.peer?.connectionState === 'connected';
         const live = connected && card.receiving && !card.track?.muted && item.microphone_status === 'capturing';
         ui.title.textContent = cfg.name;
+        ui.device.textContent = item.device_id
+            ? [item.device_name, item.device_id.slice(0, 8), modes[item.mode]].filter(Boolean).join(' · ') : '';
+        const trackLabel = (name, state, receiving) => name + ': ' + ({
+            idle: 'inactiva', permission: 'permiso o captura pendiente', muted: 'desactivada', error: 'error',
+            capturing: receiving ? 'activa' : 'esperando señal',
+        })[state || 'idle'];
+        ui.tracks.textContent = [
+            item.mode !== 'video' && trackLabel('Audio', item.microphone_status, live),
+            item.mode !== 'audio' && trackLabel('Video', item.camera_status, connected && card.videoReceiving),
+        ].filter(Boolean).join(' · ');
+        updateCameraSources(card);
         ui.state.textContent = item.lifecycle === 'revoked' ? 'Sesión revocada' :
             !valid ? 'Sesión vencida' : !online ? 'Reconectando' :
             !item.device_id ? 'Esperando vinculación' :
             item.paused || !item.online ? 'Desconectado temporalmente' :
-            item.microphone_status === 'error' ? 'Error de captura' :
+            [item.microphone_status, item.camera_status].includes('error') ? 'Error de captura' :
             item.microphone_status === 'permission' ? 'Esperando autorización en el teléfono' :
             (cfg.muted || item.microphone_status === 'muted') ? 'Silenciado' :
             live ? (active() && nodes[card.key]?.recordGate.gain.value ? 'Grabando' : 'Micrófono activo') :
@@ -303,10 +403,10 @@
             .map(value => String(value).padStart(2, '0')).join(':');
         ui.expiry.textContent = (valid ? remaining + ' · Vence ' : 'Vencimiento programado ') +
             new Date(item.expires_at * 1000).toLocaleString('es');
-        for (const field of ['name', 'gain', 'position']) {
-            if (!card.pending && document.activeElement !== ui[field]) ui[field].value = cfg[field];
+        for (const field of ['name', 'gain', 'volume', 'position']) {
+            if (!card.pending && document.activeElement !== ui[field]) ui[field].value = (cfg[field] ?? 1);
         }
-        if (!card.pending) ui.include.checked = cfg.included;
+        if (!card.pending) ui.include.checked = item.mode !== 'video' && cfg.included;
         ui.mute.textContent = cfg.muted ? 'Reactivar audio' : 'Silenciar';
         ui.pause.textContent = item.paused ? 'Reanudar conexión' : 'Desconectar temporalmente';
         for (const control of ['start', 'stop', 'status']) {
@@ -319,7 +419,7 @@
         ui.copy.disabled = !valid;
         ui.revoke.disabled = !online || !valid || card.pending;
         ui.renew.disabled = !online || card.pending;
-        ui.latency.textContent = card.rtt || 'RTT ICE sin medición';
+        ui.latency.textContent = [card.rtt || 'RTT ICE sin medición', connected && card.quality].filter(Boolean).join(' · ');
         ui.history.textContent = item.history.map(event =>
             new Date(event.at * 1000).toLocaleString('es') + ' · ' + historyLabels[event.status]).join(' / ');
         ui.message.textContent = [card.error, item.capture_error, item.result?.message,
@@ -356,13 +456,14 @@
             if (peer.connectionState === 'connected') {
                 await measureTransport(card, peer);
                 if (card.peer !== peer) return;
-                if (card.receiving || item.microphone_status !== 'capturing') {
+                if ((card.receiving || item.microphone_status !== 'capturing') &&
+                    (card.videoReceiving || item.camera_status !== 'capturing')) {
                     card.captureWait = 0;
                     card.error = '';
                 } else {
                     card.captureWait ||= performance.now();
                     if (performance.now() - card.captureWait > 6000) {
-                        throw Error('El teléfono confirmó captura, pero no llegan paquetes de audio. Reconectando.');
+                        throw Error('El teléfono confirmó captura, pero falta señal de una pista. Reconectando.');
                     }
                 }
             }
@@ -378,14 +479,16 @@
         route(card);
     }
 
-    add.onclick = async () => {
-        if (!online || adding) return;
-        add.disabled = adding = true;
-        addError = '';
-        try { await api('/add'); }
-        catch (error) { addError = 'No se pudo generar el QR. ' + error.message; }
-        finally { adding = false; wake?.(); }
-    };
+    for (const [mode, {button}] of groups) {
+        button.onclick = async () => {
+            if (!online || adding) return;
+            button.disabled = adding = true;
+            addError = '';
+            try { await api('/add', {mode}); }
+            catch (error) { addError = 'No se pudo generar el QR. ' + error.message; }
+            finally { adding = false; wake?.(); }
+        };
+    }
 
     retry.hidden = false;
     retry.onclick = () => {
@@ -439,7 +542,8 @@
                         redirect: 'error', ...(cloud ? {targetAddressSpace: 'loopback'} : {}),
                     });
                     if (!health.ok) throw Error('/health: HTTP ' + health.status);
-                    if ((await health.json()).version !== 3) throw Error('Se requiere WAB 3');
+                    const capabilities = await health.json();
+                    supportedModes = capabilities.modes || ['audio'];
                     try {
                         operatorToken = (await api('/bootstrap', cloud ? {code: cloudCode} : {})).token;
                     } catch (error) {
@@ -461,7 +565,19 @@
                 const ordered = list.items.sort((a, b) => a.audio_configuration.position - b.audio_configuration.position ||
                     (a.slot_created_at || a.created_at) - (b.slot_created_at || b.created_at) ||
                     a.microphone_id.localeCompare(b.microphone_id));
-                ordered.forEach((item, index) => {
+                const currentIds = new Set(ordered.map(item => item.microphone_id));
+                for (const [id, card] of cards) {
+                    if (currentIds.has(id)) continue;
+                    closePeer(card);
+                    card.item.lifecycle = 'revoked';
+                    updateCameraSources(card);
+                    card.panel.remove();
+                    cards.delete(id);
+                }
+                const counts = {audio: 0, video: 0, audiovisual: 0};
+                ordered.forEach(item => {
+                    item.mode ||= 'audio';
+                    const index = counts[item.mode]++;
                     const card = cards.get(item.microphone_id) || addCard(item);
                     if (card.item.session_id !== item.session_id) closePeer(card);
                     else item.qr ||= card.item.qr;
@@ -469,12 +585,16 @@
                     card.host = list.host;
                     card.port = list.port;
                     card.deadline = started + (item.expires_at - list.now) * 1000;
-                    const container = $('wabCards');
+                    const container = groups.get(item.mode).devices;
                     if (container.children[index] !== card.panel) container.insertBefore(card.panel, container.children[index] || null);
                     refreshPeer(card, started).catch(error => { card.error = error.message; });
                     render(card);
                 });
-                add.disabled = adding || list.items.length >= slots;
+                const full = list.items.filter(item => item.lifecycle === 'valid').length >= slots;
+                for (const [mode, {button}] of groups) {
+                    button.disabled = adding || full || !supportedModes.includes(mode);
+                    button.title = supportedModes.includes(mode) ? '' : 'Actualiza el servicio local a WAB 4.';
+                }
                 status.textContent = (list.items.length
                     ? `WAB conectado · ${list.items.length} de ${slots} espacios configurados`
                     : 'WAB conectado · Disponible para vincular teléfonos') + (addError ? ' · ' + addError : '');
@@ -484,7 +604,7 @@
                 operatorToken = null;
                 online = false;
                 for (const card of cards.values()) closePeer(card);
-                add.disabled = true;
+                for (const {button} of groups.values()) button.disabled = true;
                 status.textContent = error.status === 409 ? 'WAB conectado · ' + error.message : cloud ?
                     'Sin señalización WAB. Usa esta computadora, inicia WAB con este origen HTTPS y concede acceso a aplicaciones locales en el navegador.' :
                     'Servicio WAB no disponible. Pulsa Iniciar servicio WAB.';

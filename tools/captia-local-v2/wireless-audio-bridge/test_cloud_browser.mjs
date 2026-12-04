@@ -6,10 +6,12 @@ import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {createServer} from 'node:https';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {chromium} from '../../../apps/web/node_modules/playwright/index.mjs';
+const {chromium} = await import(process.env.CAPTIA_TEST_PLAYWRIGHT
+    ? pathToFileURL(process.env.CAPTIA_TEST_PLAYWRIGHT).href
+    : '../../../apps/web/node_modules/playwright/index.mjs');
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'captia-wab-cloud-'));
@@ -145,6 +147,71 @@ try {
     await first.locator('[data-ui=pause]').click();
     await first.getByText('Desconectado temporalmente', {exact: true}).waitFor();
     assert.equal(phones.length, 2);
+
+    async function pairMode(mode) {
+        const add = page.locator(`[data-wab-mode=${mode}]`);
+        await add.click();
+        const card = add.locator('..').locator('article').last();
+        await card.locator('[data-ui=qr]').waitFor();
+        const link = await card.locator('[data-ui=copy]').evaluate(async button => {
+            let url;
+            Object.defineProperty(navigator.clipboard, 'writeText', {configurable: true, value: async text => { url = text; }});
+            button.click();
+            delete navigator.clipboard.writeText;
+            return url;
+        });
+        const url = new URL(link);
+        assert.equal(url.protocol, 'https:');
+        assert.equal(url.searchParams.get('mode'), mode);
+        assert.match(url.hash, /^#[a-f0-9]{32}\.[a-f0-9]{64}$/);
+        const context = await browser.newContext({ignoreHTTPSErrors: true});
+        const phone = await context.newPage();
+        await phone.goto(link);
+        await phone.locator('#start:enabled').waitFor();
+        if (mode === 'audiovisual') await phone.locator('#processing').uncheck();
+        await phone.locator('#start').click();
+        await phone.getByText(/^Transmitiendo /).waitFor();
+        return {card, phone};
+    }
+
+    const camera = await pairMode('video');
+    await camera.card.getByText('Video: activa', {exact: true}).waitFor();
+    assert.equal(await camera.phone.locator('#audioControls').isHidden(), true);
+    const combined = await pairMode('audiovisual');
+    const tracks = combined.card.locator('[data-ui=tracks]');
+    await combined.card.getByText('Audio: activa · Video: activa', {exact: true}).waitFor();
+    await combined.phone.locator('#toggleAudio').click();
+    await combined.card.getByText('Audio: desactivada · Video: activa', {exact: true}).waitFor();
+    await combined.phone.locator('#toggleVideo').click();
+    await combined.phone.locator('#toggleAudio').click();
+    await combined.card.getByText('Audio: activa · Video: desactivada', {exact: true}).waitFor();
+    await combined.phone.locator('#toggleVideo').click();
+    await combined.card.getByText('Audio: activa · Video: activa', {exact: true}).waitFor();
+    await combined.card.locator('[data-ui=reconnect]').click();
+    await combined.card.getByText('Audio: activa · Video: activa', {exact: true}).waitFor();
+    await camera.card.getByText('Video: activa', {exact: true}).waitFor();
+
+    await page.locator('#cam1select').selectOption({label: await page.locator('#cam1select option[value^=wab-video-]').last().textContent()});
+    await page.getByRole('button', {name: 'Activar cámara 1'}).click();
+    await page.waitForFunction(() => videoSource('cam1')?.videoWidth > 0);
+    await page.evaluate(() => { window.confirm = () => true; });
+    await page.bringToFront();
+    await page.locator('#start').click();
+    await page.waitForFunction(() => rec?.state === 'recording');
+    assert.deepEqual(await page.evaluate(() => [rec.stream.getVideoTracks().length, rec.stream.getAudioTracks().length]), [1, 1]);
+    await delay(1500);
+    await page.locator('#stop').click();
+    await page.waitForFunction(() => document.querySelector('#save:not(:disabled)'));
+    const downloaded = page.waitForEvent('download');
+    await page.locator('#save').click();
+    const file = await (await downloaded).path();
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,start_time', '-of', 'json', file],
+        {encoding: 'utf8', windowsHide: true});
+    assert.equal(probe.status, 0, probe.stderr);
+    const outputs = JSON.parse(probe.stdout).streams;
+    assert.deepEqual(outputs.map(stream => stream.codec_type).sort(), ['audio', 'video']);
+    assert.ok(Math.abs(Number(outputs[0].start_time) - Number(outputs[1].start_time)) < .25);
+    assert.match(await tracks.textContent(), /Audio: activa.*Video: activa/);
     console.log('HTTPS simulado: autorización, QR JPG/PNG/SVG, cámara, 2 flujos WebRTC, programa mixto y 2 archivos ISO.');
 } finally {
     await browser?.close();
