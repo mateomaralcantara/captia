@@ -1,0 +1,12 @@
+data/
+__pycache__/
+*.json.bak
+client_secrets*.json
+.wab3-browser-*/
+.wab3-test/
+*.backup-*
+*-backups/
+*.sqlite3*
+*.pem
+*.key
+.env*

@@ -5,7 +5,7 @@ import type { Dictionary } from "./i18n";
  * muestra el estado real del catálogo de servicios del servidor, nunca datos simulados.
  */
 export const NAV: { key: keyof Dictionary["nav"]; href: string; catalogKey?: string }[] = [
-  { key: "overview", href: "/" },
+  { key: "overview", href: "/administracion" },
   { key: "virtualPhones", href: "/modulo/phone.virtual", catalogKey: "phone.virtual" },
   { key: "physicalPhones", href: "/modulo/phone.physical", catalogKey: "phone.physical" },
   { key: "cloudDevices", href: "/modulo/phone.cloud", catalogKey: "phone.virtual" },

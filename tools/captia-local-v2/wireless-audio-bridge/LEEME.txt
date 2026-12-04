@@ -1,0 +1,8 @@
+﻿CAPTIA WAB 3.0
+
+1. Inicia CAPTIA con .\INICIAR-CAPTIA.ps1. En otra terminal ejecuta .\wireless-audio-bridge\INICIAR-WAB.ps1. Si hay más de una IPv4 privada, selecciona la del adaptador de la red compartida con el teléfono.
+2. Transfiere al teléfono únicamente el certificado público CAPTIA-WAB-CA.crt cuya ruta imprime WAB. Instálalo como CA local de confianza. En iOS, instala el perfil y habilita confianza plena en Ajustes > General > Información > Ajustes de confianza de certificados.
+3. Abre http://127.0.0.1:8766/recorder-pro. En Wireless Microphone Studio, pulsa Vincular teléfono y escanea el QR del espacio. Abre el enlace HTTPS en el navegador del teléfono y pulsa Autorizar y activar micrófono. Comprueba el medidor de Cinema y usa auriculares para monitorizar.
+4. El QR y el dispositivo autorizado se conservan durante 24 horas desde la emisión. Si el navegador suspende la captura, vuelve a la pantalla del teléfono y pulsa Autorizar y activar micrófono. Después de renovar o revocar un QR, la vinculación anterior pierde acceso.
+5. Consulta http://127.0.0.1:8768/ para comprobar la señalización. Cinema Recorder contiene el diagnóstico de transporte, audio y grabación. Si el teléfono no llega a la página, comprueba HTTPS, acceso entre clientes de la LAN y firewall de Windows. La señalización móvil usa TCP 8767 y WebRTC negocia UDP local. Para una dirección estable, reserva la IP en el router o usa -Hostname con un nombre que ya resuelva en el teléfono.
+6. WAB usa por defecto hasta ocho espacios. Ajusta WAB_MAX_MICROPHONES entre 1 y 8 antes de iniciar según la capacidad del equipo. Revisa WAB3-IMPLEMENTATION-REPORT.md en la raíz del proyecto.

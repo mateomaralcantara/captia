@@ -12,13 +12,14 @@ import { DatabaseService } from "./database.service.js";
 import { SupabaseAdminAdapter } from "./supabase-admin.adapter.js";
 import { OrganizationsController, SystemController } from "./modules/controllers.js";
 import { CoreService } from "./modules/core.service.js";
+import { ConnectController } from "./modules/connect.controller.js";
 
 @Module({})
 export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      controllers: [SystemController, OrganizationsController],
+      controllers: [SystemController, OrganizationsController, ConnectController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: JwtVerifier, useFactory: () => new JwtVerifier(config.supabase) },

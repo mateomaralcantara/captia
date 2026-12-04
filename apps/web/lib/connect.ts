@@ -1,0 +1,28 @@
+import "server-only";
+import { accessToken, apiBaseUrl } from "./server";
+
+export type ConnectState = {
+  devices: { id: string; name: string; last_seen: string | null }[];
+  jobs: { id: string; device_id: string; operation: string; status: string; progress: number; result: unknown }[];
+};
+
+export async function connectRequest(org: string, body?: Record<string, unknown>) {
+  const url = apiBaseUrl();
+  const token = await accessToken();
+  if (!url || !token) throw new Error("Sesión de CAPTIA requerida.");
+  const response = await fetch(`${url}/v1/organizations/${encodeURIComponent(org)}/connect`, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null);
+    if (problem?.code === "mfa_required") throw new Error("Se requiere una sesión con MFA.");
+    if (response.status === 503 || response.status === 404) throw new Error("CAPTIA CONNECT no está disponible.");
+    throw new Error(problem?.title || "CAPTIA CONNECT no pudo completar la solicitud.");
+  }
+  return response.json();
+}

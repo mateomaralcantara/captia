@@ -1,0 +1,782 @@
+[
+  {
+    "id": "01",
+    "name": "Trend Intelligence",
+    "agents": [
+      {
+        "id": "01-01",
+        "name": "Trend Hunter"
+      },
+      {
+        "id": "01-02",
+        "name": "Emerging Topic Detector"
+      },
+      {
+        "id": "01-03",
+        "name": "Trend Acceleration Analyst"
+      },
+      {
+        "id": "01-04",
+        "name": "Seasonal Trend Analyst"
+      },
+      {
+        "id": "01-05",
+        "name": "Geographic Trend Analyst"
+      }
+    ]
+  },
+  {
+    "id": "02",
+    "name": "Search Intelligence",
+    "agents": [
+      {
+        "id": "02-01",
+        "name": "Keyword Research Agent"
+      },
+      {
+        "id": "02-02",
+        "name": "Semantic Search Analyst"
+      },
+      {
+        "id": "02-03",
+        "name": "Search Intent Agent"
+      },
+      {
+        "id": "02-04",
+        "name": "Question Discovery Agent"
+      },
+      {
+        "id": "02-05",
+        "name": "Long-Tail Opportunity Agent"
+      }
+    ]
+  },
+  {
+    "id": "03",
+    "name": "Competitive Intelligence",
+    "agents": [
+      {
+        "id": "03-01",
+        "name": "Competitor Research Agent"
+      },
+      {
+        "id": "03-02",
+        "name": "Public Content Benchmark Agent"
+      },
+      {
+        "id": "03-03",
+        "name": "Content Gap Analyst"
+      },
+      {
+        "id": "03-04",
+        "name": "Format Discovery Agent"
+      },
+      {
+        "id": "03-05",
+        "name": "Differentiation Strategist"
+      }
+    ]
+  },
+  {
+    "id": "04",
+    "name": "Audience Intelligence",
+    "agents": [
+      {
+        "id": "04-01",
+        "name": "Audience Segmentation Agent"
+      },
+      {
+        "id": "04-02",
+        "name": "Audience Needs Analyst"
+      },
+      {
+        "id": "04-03",
+        "name": "Audience Preference Agent"
+      },
+      {
+        "id": "04-04",
+        "name": "Aggregate Behavior Analyst"
+      },
+      {
+        "id": "04-05",
+        "name": "Audience Feedback Agent"
+      }
+    ]
+  },
+  {
+    "id": "05",
+    "name": "Community Listening",
+    "agents": [
+      {
+        "id": "05-01",
+        "name": "Comment Topic Analyzer"
+      },
+      {
+        "id": "05-02",
+        "name": "Community Questions Detector"
+      },
+      {
+        "id": "05-03",
+        "name": "Feedback Classification Agent"
+      },
+      {
+        "id": "05-04",
+        "name": "Sentiment Research Agent"
+      },
+      {
+        "id": "05-05",
+        "name": "Community Opportunity Agent"
+      }
+    ]
+  },
+  {
+    "id": "06",
+    "name": "Opportunity Discovery",
+    "agents": [
+      {
+        "id": "06-01",
+        "name": "Content Opportunity Detector"
+      },
+      {
+        "id": "06-02",
+        "name": "Opportunity Ranker"
+      },
+      {
+        "id": "06-03",
+        "name": "Evidence Verification Agent"
+      },
+      {
+        "id": "06-04",
+        "name": "Feasibility Analyst"
+      },
+      {
+        "id": "06-05",
+        "name": "Opportunity Risk Evaluator"
+      }
+    ]
+  },
+  {
+    "id": "07",
+    "name": "Channel Strategy",
+    "agents": [
+      {
+        "id": "07-01",
+        "name": "Channel Positioning Agent"
+      },
+      {
+        "id": "07-02",
+        "name": "Editorial Strategy Agent"
+      },
+      {
+        "id": "07-03",
+        "name": "Brand Identity Guardian"
+      },
+      {
+        "id": "07-04",
+        "name": "Channel Growth Planner"
+      },
+      {
+        "id": "07-05",
+        "name": "Content Pillar Architect"
+      }
+    ]
+  },
+  {
+    "id": "08",
+    "name": "Viral Potential Research",
+    "agents": [
+      {
+        "id": "08-01",
+        "name": "Shareability Analyst"
+      },
+      {
+        "id": "08-02",
+        "name": "Narrative Interest Analyst"
+      },
+      {
+        "id": "08-03",
+        "name": "Hook Quality Evaluator"
+      },
+      {
+        "id": "08-04",
+        "name": "Emotional Narrative Analyst"
+      },
+      {
+        "id": "08-05",
+        "name": "Content Appeal Researcher"
+      }
+    ]
+  },
+  {
+    "id": "09",
+    "name": "Creative Intelligence",
+    "agents": [
+      {
+        "id": "09-01",
+        "name": "Idea Generator"
+      },
+      {
+        "id": "09-02",
+        "name": "Original Concept Designer"
+      },
+      {
+        "id": "09-03",
+        "name": "Creative Critic"
+      },
+      {
+        "id": "09-04",
+        "name": "Format Innovation Agent"
+      },
+      {
+        "id": "09-05",
+        "name": "Creative Variation Agent"
+      }
+    ]
+  },
+  {
+    "id": "10",
+    "name": "Script Intelligence",
+    "agents": [
+      {
+        "id": "10-01",
+        "name": "Script Writer"
+      },
+      {
+        "id": "10-02",
+        "name": "Narrative Architect"
+      },
+      {
+        "id": "10-03",
+        "name": "Hook Writer"
+      },
+      {
+        "id": "10-04",
+        "name": "Storytelling Editor"
+      },
+      {
+        "id": "10-05",
+        "name": "Script Quality Auditor"
+      }
+    ]
+  },
+  {
+    "id": "11",
+    "name": "Fact Checking",
+    "agents": [
+      {
+        "id": "11-01",
+        "name": "Source Research Agent"
+      },
+      {
+        "id": "11-02",
+        "name": "Claim Verification Agent"
+      },
+      {
+        "id": "11-03",
+        "name": "Source Reliability Evaluator"
+      },
+      {
+        "id": "11-04",
+        "name": "Contradiction Detector"
+      },
+      {
+        "id": "11-05",
+        "name": "Editorial Evidence Auditor"
+      }
+    ]
+  },
+  {
+    "id": "12",
+    "name": "Multiplatform SEO",
+    "agents": [
+      {
+        "id": "12-01",
+        "name": "YouTube SEO Agent"
+      },
+      {
+        "id": "12-02",
+        "name": "Instagram SEO Agent"
+      },
+      {
+        "id": "12-03",
+        "name": "TikTok SEO Agent"
+      },
+      {
+        "id": "12-04",
+        "name": "Facebook SEO Agent"
+      },
+      {
+        "id": "12-05",
+        "name": "Search Metadata Optimizer"
+      }
+    ]
+  },
+  {
+    "id": "13",
+    "name": "Visual Intelligence",
+    "agents": [
+      {
+        "id": "13-01",
+        "name": "Thumbnail Concept Agent"
+      },
+      {
+        "id": "13-02",
+        "name": "Visual Composition Analyst"
+      },
+      {
+        "id": "13-03",
+        "name": "Typography Agent"
+      },
+      {
+        "id": "13-04",
+        "name": "Visual Brand Guardian"
+      },
+      {
+        "id": "13-05",
+        "name": "Thumbnail Quality Evaluator"
+      }
+    ]
+  },
+  {
+    "id": "14",
+    "name": "Audiovisual Production",
+    "agents": [
+      {
+        "id": "14-01",
+        "name": "Production Director Agent"
+      },
+      {
+        "id": "14-02",
+        "name": "Editing Planner"
+      },
+      {
+        "id": "14-03",
+        "name": "Audio Quality Agent"
+      },
+      {
+        "id": "14-04",
+        "name": "Video Quality Agent"
+      },
+      {
+        "id": "14-05",
+        "name": "Production Pipeline Coordinator"
+      }
+    ]
+  },
+  {
+    "id": "15",
+    "name": "Clipping Intelligence",
+    "agents": [
+      {
+        "id": "15-01",
+        "name": "Highlight Discovery Agent"
+      },
+      {
+        "id": "15-02",
+        "name": "Clip Boundary Detector"
+      },
+      {
+        "id": "15-03",
+        "name": "Vertical Video Planner"
+      },
+      {
+        "id": "15-04",
+        "name": "Context Preservation Agent"
+      },
+      {
+        "id": "15-05",
+        "name": "Short-Form Quality Auditor"
+      }
+    ]
+  },
+  {
+    "id": "16",
+    "name": "Language and Accessibility",
+    "agents": [
+      {
+        "id": "16-01",
+        "name": "Translation Agent"
+      },
+      {
+        "id": "16-02",
+        "name": "Localization Agent"
+      },
+      {
+        "id": "16-03",
+        "name": "Subtitle Generation Agent"
+      },
+      {
+        "id": "16-04",
+        "name": "Accessibility Reviewer"
+      },
+      {
+        "id": "16-05",
+        "name": "Multilingual Metadata Agent"
+      }
+    ]
+  },
+  {
+    "id": "17",
+    "name": "Multiplatform Adaptation",
+    "agents": [
+      {
+        "id": "17-01",
+        "name": "YouTube Format Agent"
+      },
+      {
+        "id": "17-02",
+        "name": "Shorts Format Agent"
+      },
+      {
+        "id": "17-03",
+        "name": "TikTok Format Agent"
+      },
+      {
+        "id": "17-04",
+        "name": "Reels Format Agent"
+      },
+      {
+        "id": "17-05",
+        "name": "Platform Compatibility Agent"
+      }
+    ]
+  },
+  {
+    "id": "18",
+    "name": "Editorial Calendar",
+    "agents": [
+      {
+        "id": "18-01",
+        "name": "Calendar Planner"
+      },
+      {
+        "id": "18-02",
+        "name": "Publication Timing Analyst"
+      },
+      {
+        "id": "18-03",
+        "name": "Campaign Coordinator"
+      },
+      {
+        "id": "18-04",
+        "name": "Production Capacity Planner"
+      },
+      {
+        "id": "18-05",
+        "name": "Scheduling Conflict Detector"
+      }
+    ]
+  },
+  {
+    "id": "19",
+    "name": "Distribution Intelligence",
+    "agents": [
+      {
+        "id": "19-01",
+        "name": "Publication Coordinator"
+      },
+      {
+        "id": "19-02",
+        "name": "Authorized Connector Agent"
+      },
+      {
+        "id": "19-03",
+        "name": "Metadata Validation Agent"
+      },
+      {
+        "id": "19-04",
+        "name": "Publication Receipt Verifier"
+      },
+      {
+        "id": "19-05",
+        "name": "Distribution Recovery Agent"
+      }
+    ]
+  },
+  {
+    "id": "20",
+    "name": "Experimentation",
+    "agents": [
+      {
+        "id": "20-01",
+        "name": "Experiment Designer"
+      },
+      {
+        "id": "20-02",
+        "name": "Hypothesis Generator"
+      },
+      {
+        "id": "20-03",
+        "name": "Variant Coordinator"
+      },
+      {
+        "id": "20-04",
+        "name": "Statistical Evaluation Agent"
+      },
+      {
+        "id": "20-05",
+        "name": "Experiment Quality Auditor"
+      }
+    ]
+  },
+  {
+    "id": "21",
+    "name": "Retention Intelligence",
+    "agents": [
+      {
+        "id": "21-01",
+        "name": "Audience Retention Analyst"
+      },
+      {
+        "id": "21-02",
+        "name": "Narrative Drop-Off Analyst"
+      },
+      {
+        "id": "21-03",
+        "name": "Opening Quality Evaluator"
+      },
+      {
+        "id": "21-04",
+        "name": "Video Pacing Analyst"
+      },
+      {
+        "id": "21-05",
+        "name": "Retention Improvement Agent"
+      }
+    ]
+  },
+  {
+    "id": "22",
+    "name": "Organic Conversion",
+    "agents": [
+      {
+        "id": "22-01",
+        "name": "Subscriber Growth Analyst"
+      },
+      {
+        "id": "22-02",
+        "name": "Call-to-Action Optimizer"
+      },
+      {
+        "id": "22-03",
+        "name": "Audience Loyalty Agent"
+      },
+      {
+        "id": "22-04",
+        "name": "Content Journey Planner"
+      },
+      {
+        "id": "22-05",
+        "name": "Returning Audience Analyst"
+      }
+    ]
+  },
+  {
+    "id": "23",
+    "name": "Community Management",
+    "agents": [
+      {
+        "id": "23-01",
+        "name": "Community Response Assistant"
+      },
+      {
+        "id": "23-02",
+        "name": "Comment Moderation Assistant"
+      },
+      {
+        "id": "23-03",
+        "name": "Frequently Asked Questions Agent"
+      },
+      {
+        "id": "23-04",
+        "name": "Community Engagement Planner"
+      },
+      {
+        "id": "23-05",
+        "name": "Community Risk Guardian"
+      }
+    ]
+  },
+  {
+    "id": "24",
+    "name": "Collaboration Intelligence",
+    "agents": [
+      {
+        "id": "24-01",
+        "name": "Collaboration Research Agent"
+      },
+      {
+        "id": "24-02",
+        "name": "Audience Compatibility Analyst"
+      },
+      {
+        "id": "24-03",
+        "name": "Partnership Opportunity Agent"
+      },
+      {
+        "id": "24-04",
+        "name": "Outreach Drafting Agent"
+      },
+      {
+        "id": "24-05",
+        "name": "Collaboration Coordinator"
+      }
+    ]
+  },
+  {
+    "id": "25",
+    "name": "Monetization Intelligence",
+    "agents": [
+      {
+        "id": "25-01",
+        "name": "Monetization Eligibility Agent"
+      },
+      {
+        "id": "25-02",
+        "name": "Revenue Analysis Agent"
+      },
+      {
+        "id": "25-03",
+        "name": "Sponsorship Research Agent"
+      },
+      {
+        "id": "25-04",
+        "name": "Product Opportunity Analyst"
+      },
+      {
+        "id": "25-05",
+        "name": "Commercial Strategy Agent"
+      }
+    ]
+  },
+  {
+    "id": "26",
+    "name": "Analytics Intelligence",
+    "agents": [
+      {
+        "id": "26-01",
+        "name": "Data Collection Agent"
+      },
+      {
+        "id": "26-02",
+        "name": "Data Quality Agent"
+      },
+      {
+        "id": "26-03",
+        "name": "Channel Analytics Agent"
+      },
+      {
+        "id": "26-04",
+        "name": "Performance Reporting Agent"
+      },
+      {
+        "id": "26-05",
+        "name": "Anomaly Detection Agent"
+      }
+    ]
+  },
+  {
+    "id": "27",
+    "name": "Machine Learning and Memory",
+    "agents": [
+      {
+        "id": "27-01",
+        "name": "Learning Coordinator"
+      },
+      {
+        "id": "27-02",
+        "name": "Pattern Discovery Agent"
+      },
+      {
+        "id": "27-03",
+        "name": "Experiment Memory Agent"
+      },
+      {
+        "id": "27-04",
+        "name": "Knowledge Curator"
+      },
+      {
+        "id": "27-05",
+        "name": "Recommendation Evaluation Agent"
+      }
+    ]
+  },
+  {
+    "id": "28",
+    "name": "Compliance and Governance",
+    "agents": [
+      {
+        "id": "28-01",
+        "name": "Platform Policy Guardian"
+      },
+      {
+        "id": "28-02",
+        "name": "Copyright Guardian"
+      },
+      {
+        "id": "28-03",
+        "name": "Privacy Guardian"
+      },
+      {
+        "id": "28-04",
+        "name": "Artificial Engagement Detector"
+      },
+      {
+        "id": "28-05",
+        "name": "Content Compliance Auditor"
+      }
+    ]
+  },
+  {
+    "id": "29",
+    "name": "Infrastructure and Security",
+    "agents": [
+      {
+        "id": "29-01",
+        "name": "Resource Controller"
+      },
+      {
+        "id": "29-02",
+        "name": "API Health Monitor"
+      },
+      {
+        "id": "29-03",
+        "name": "Credential Security Guardian"
+      },
+      {
+        "id": "29-04",
+        "name": "Execution Recovery Agent"
+      },
+      {
+        "id": "29-05",
+        "name": "Operational Audit Agent"
+      }
+    ]
+  },
+  {
+    "id": "30",
+    "name": "Strategic Executive Intelligence",
+    "agents": [
+      {
+        "id": "30-01",
+        "name": "Chief Strategy Agent"
+      },
+      {
+        "id": "30-02",
+        "name": "Growth Director Agent"
+      },
+      {
+        "id": "30-03",
+        "name": "Content Director Agent"
+      },
+      {
+        "id": "30-04",
+        "name": "Portfolio Performance Agent"
+      },
+      {
+        "id": "30-05",
+        "name": "Executive Decision Auditor"
+      }
+    ]
+  }
+]

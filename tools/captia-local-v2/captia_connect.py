@@ -1,0 +1,190 @@
+"""Outbound CAPTIA CONNECT worker. Each credential has a dedicated media workspace."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import build_opener, Request
+
+from captia_harness import NoRedirect, infer, status
+from captia_monseo import Engine
+
+
+class Cancelled(Exception):
+    pass
+
+
+def cloud_client(origin, secret):
+    url = urlsplit(origin)
+    if url.scheme != "https" or not url.hostname or url.username or url.password or url.path not in ("", "/") or url.query or url.fragment:
+        raise ValueError("Se requiere el origen HTTPS de CAPTIA API")
+    opener = build_opener(NoRedirect())
+
+    def poll(body):
+        request = Request(origin.rstrip("/") + "/v1/connect/poll", json.dumps(body).encode(),
+                          {"Authorization": "Bearer " + secret, "Content-Type": "application/json"})
+        with opener.open(request, timeout=10) as response:
+            return json.loads(response.read(100000))
+    return poll
+
+
+def process(args, heartbeat, timeout, capture=False):
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, stderr=errors) as child:
+            deadline = time.monotonic() + timeout
+            try:
+                while child.poll() is None:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError()
+                    heartbeat()
+                    time.sleep(0.25)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+            if child.returncode:
+                raise RuntimeError("El motor local devolvió un error")
+            if capture:
+                output.seek(0)
+                return output.read(32_000).decode("utf-8")
+
+
+def execute(workspace, job, poll):
+    job_id = job["id"]
+    if not re.fullmatch(r"[0-9a-f-]{36}", job_id):
+        raise ValueError("Identificador inválido")
+    last_report = 0
+    progress = 0
+
+    def heartbeat(force=False):
+        nonlocal last_report
+        if force or time.monotonic() - last_report >= 5:
+            reply = poll({"job": job_id, "progress": progress})
+            last_report = time.monotonic()
+            if reply.get("status") != "running":
+                raise Cancelled()
+
+    heartbeat(True)
+    operation, data = job["operation"], job["input"]
+    if operation == "status":
+        return {"ffmpeg": bool(shutil.which("ffmpeg")), "ffprobe": bool(shutil.which("ffprobe")),
+                "adb": bool(shutil.which("adb")), "ollama": status(),
+                "sources": sorted(f.name for f in (workspace / "inbox").iterdir()
+                                  if f.is_file() and not f.is_symlink() and valid_source(f.name))[:50]}
+    if operation in ("profiles", "profile_create"):
+        monseo = Engine(workspace, [], worker=False)
+        if operation == "profile_create":
+            return monseo.action("channel", data)
+        with monseo.db() as connection:
+            return {"profiles": monseo.rows(connection, "channels", limit=8)}
+    if operation == "script":
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=workspace, delete=False) as prompt:
+            prompt.write(data["prompt"])
+        try:
+            raw = process([sys.executable, __file__, "--infer", prompt.name], heartbeat, 250, capture=True)
+            return {"text": json.loads(raw)["text"][:8000]}
+        finally:
+            Path(prompt.name).unlink(missing_ok=True)
+    if operation not in ("trim", "clips", "audio") or not valid_source(data.get("source", "")):
+        raise ValueError("Operación o fuente inválida")
+    inbox = workspace / "inbox"
+    source = inbox / data["source"]
+    if not source.is_file() or source.resolve().parent != inbox.resolve() or source.is_symlink():
+        raise ValueError("Fuente no disponible")
+    # Disable nested protocols and autodetected playlists. Only local audiovisual containers are accepted.
+    media_format = {".mp4": "mov", ".mov": "mov", ".mkv": "matroska", ".webm": "matroska"}[source.suffix.lower()]
+    input_options = ["-protocol_whitelist", "file", "-f", media_format]
+    duration = float(process(["ffprobe", "-v", "error", *input_options, "-show_entries", "format=duration",
+                              "-of", "csv=p=0", str(source)], heartbeat, 20, capture=True))
+    if not math.isfinite(duration) or not 0 < duration <= 14400:
+        raise ValueError("Duración no válida")
+    if operation == "trim":
+        segments = [(data["start"], min(data["end"], duration))]
+    elif operation == "clips":
+        seconds = data["seconds"]
+        segments = [(index * seconds, min((index + 1) * seconds, duration))
+                    for index in range(min(20, math.ceil(duration / seconds)))]
+    else:
+        segments = [(0, duration)]
+
+    output = workspace / "exports" / job_id
+    with tempfile.TemporaryDirectory(dir=workspace / "exports") as staging:
+        names = []
+        for index, (start, end) in enumerate(segments, 1):
+            if not 0 <= start < end <= duration:
+                raise ValueError("Intervalo fuera de la fuente")
+            extension = "wav" if operation == "audio" else "mp4"
+            name = f"{index:02d}.{extension}"
+            encoding = (["-map", "0:a:0", "-vn", "-c:a", "pcm_s16le"] if operation == "audio" else
+                        ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "fast",
+                         "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"])
+            process(["ffmpeg", "-nostdin", "-v", "error", "-n", "-ss", str(start), *input_options,
+                     "-i", str(source), "-t", str(end - start), *encoding, str(Path(staging) / name)],
+                    heartbeat, 3600)
+            names.append(name)
+            progress = index * 95 // len(segments)
+            heartbeat(True)
+        output.mkdir()
+        try:
+            for name in names:
+                (Path(staging) / name).replace(output / name)
+        except OSError:
+            shutil.rmtree(output)
+            raise
+    return {"files": [f"exports/{job_id}/{name}" for name in names]}
+
+
+def valid_source(name):
+    return bool(re.fullmatch(r"[a-z0-9_-]{1,80}\.(mp4|mov|mkv|webm)", name, re.I))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--api", default="https://captia-8uc5.vercel.app")
+    parser.add_argument("--workspace", type=Path, default=Path(__file__).parent / "data" / "connect")
+    parser.add_argument("--infer", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.infer:
+        print(json.dumps(infer("creator", args.infer.read_text(encoding="utf-8"), "")))
+        return
+    secret = os.environ.pop("CAPTIA_CONNECT_TOKEN", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
+        parser.error("Configura CAPTIA_CONNECT_TOKEN con la credencial del equipo")
+    workspace = args.workspace.resolve() / hashlib.sha256(secret.encode()).hexdigest()[:24]
+    for directory in ("inbox", "exports"):
+        (workspace / directory).mkdir(parents=True, exist_ok=True)
+    print(f"CAPTIA CONNECT · {workspace}", flush=True)
+    poll = cloud_client(args.api, secret)
+    while True:
+        try:
+            job = poll({}).get("job")
+            if job:
+                try:
+                    result = execute(workspace, job, poll)
+                    outcome, progress = "done", 100
+                except Cancelled:
+                    outcome, progress, result = "cancelled", 0, {}
+                except Exception:
+                    outcome, progress = "failed", 0
+                    result = {"message": "No se completó la operación. Comprueba la fuente y el motor local."}
+                poll({"job": job["id"], "status": outcome, "progress": progress, "result": result})
+        except HTTPError as error:
+            if error.code in (401, 403):
+                raise SystemExit("Credencial inválida o revocada") from None
+            print(f"CAPTIA CLOUD devolvió HTTP {error.code}", file=sys.stderr)
+        except OSError:
+            print("Conexión con CAPTIA CLOUD interrumpida", file=sys.stderr)
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

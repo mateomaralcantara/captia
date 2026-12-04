@@ -1,0 +1,476 @@
+'use strict';
+
+// WAB Session Recovery Engine. Pairing belongs to the server; peers belong to this page.
+(() => {
+    if (typeof ensureAudio !== 'function' || typeof initAudio !== 'function' ||
+        typeof linkAudio !== 'function' || typeof routeLocalAudio !== 'function') {
+        return wabLoadError('cinema-mixer.js');
+    }
+    if (typeof wabPost !== 'function' || typeof wabGather !== 'function') return wabLoadError('rtc.js');
+    if (!window.isSecureContext || !window.RTCPeerConnection || !window.crypto?.randomUUID) {
+        $('wabStatus').textContent = 'WAB requiere un navegador compatible y Cinema Recorder en localhost o 127.0.0.1.';
+        $('wabRetry').onclick = () => location.reload();
+        return;
+    }
+    const base = $('wabServiceLink').href.replace(/\/$/, '');
+    const owner = crypto.randomUUID();
+    const cards = new Map();
+    const qrCenter = window.captiaQr;
+    const add = $('wabAdd'), retry = $('wabRetry'), status = $('wabStatus');
+    const startService = $('wabStart');
+    let wake, adding = false, addError = '';
+    let operatorToken, boot, online = false, closed = false, slots = 0, lastPoll = 0;
+    const api = (path, data = {}) => wabPost(base, path, {owner, ...data}, operatorToken);
+    const diagnostic = message => { $('wabDiagnostic').textContent = message; };
+    const validQr = card => card.item.lifecycle === 'valid' && performance.now() < card.deadline;
+    qrCenter?.setRecognizer(value => [...cards.values()].some(card => validQr(card) && card.item.url === value));
+
+    startService.onclick = async () => {
+        startService.disabled = true;
+        const feedback = $('wabStartStatus');
+        feedback.textContent = 'Iniciando WAB…';
+        try {
+            await health();
+            const response = await fetch('/api/wab/start', {
+                method: 'POST', headers: {'X-Captia-Token': token}, cache: 'no-store',
+            });
+            const data = await response.json();
+            if (!response.ok) throw Error(data.error || 'No se pudo iniciar WAB.');
+            feedback.textContent = data.result.status === 'running' ? 'Servicio WAB iniciado.' : 'WAB se está iniciando…';
+            wake?.();
+        } catch (error) {
+            feedback.textContent = error.message;
+        } finally {
+            startService.disabled = false;
+        }
+    };
+    const historyLabels = {waiting: 'Esperando vinculación', online: 'En línea',
+        offline: 'Desconectado', revoked: 'Revocado', expired: 'Vencido'};
+
+    function closePeer(card) {
+        const peer = card.peer;
+        card.peer = card.track = card.epoch = null;
+        card.pollingPeer = null;
+        card.receiving = false;
+        card.packets = 0;
+        card.lastPacket = 0;
+        card.captureWait = 0;
+        card.rtt = '';
+        if (card.playback) {
+            card.playback.pause();
+            card.playback.srcObject = null;
+            card.playback = null;
+        }
+        if (peer) $('wabStudio').dispatchEvent(new CustomEvent('wab-transport-closed', {detail: card.key}));
+        disconnect(card.key);
+        peer?.close();
+    }
+
+    function route(card) {
+        const node = nodes[card.key];
+        if (!node) return;
+        const cfg = card.item.audio_configuration;
+        const audible = online && card.item.lifecycle === 'valid' &&
+            performance.now() < card.deadline && card.peer?.connectionState === 'connected' &&
+            card.receiving && !card.track?.muted && card.item.microphone_status === 'capturing' && !cfg.muted;
+        node.gain.gain.value = cfg.gain;
+        node.recordGate.gain.value = Number(audible && cfg.included);
+        node.monitorGate.gain.value = Number(audible && card.ui.monitor.checked);
+    }
+
+    async function measureTransport(card, peer) {
+        const stats = await peer.getStats();
+        if (card.peer !== peer) return;
+        const audioStats = [...stats.values()].find(report =>
+            report.type === 'inbound-rtp' && (report.kind || report.mediaType) === 'audio');
+        const pair = stats.get([...stats.values()].find(report =>
+            report.type === 'transport')?.selectedCandidatePairId);
+        const now = performance.now();
+        if (audioStats?.packetsReceived > card.packets) {
+            card.packets = audioStats.packetsReceived;
+            card.lastPacket = now;
+        }
+        card.receiving = Boolean(card.lastPacket && now - card.lastPacket < 3000);
+        card.rtt = Number.isFinite(pair?.currentRoundTripTime)
+            ? `RTT ICE ${Math.round(pair.currentRoundTripTime * 1000)} ms` : '';
+    }
+
+    async function negotiate(card) {
+        if (card.peer || performance.now() < card.retryAt) return;
+        const peer = new RTCPeerConnection({iceServers: []});
+        card.peer = peer;
+        card.connectBy = performance.now() + 15000;
+        try {
+            peer.addTransceiver('audio', {direction: 'recvonly'});
+            peer.ontrack = ({track}) => {
+                if (card.peer !== peer) return;
+                ensureAudio();
+                const stream = new MediaStream([track]);
+                // Keep Chromium's remote media renderer pulling the track.
+                // The element is muted; only the Web Audio monitor can reach speakers.
+                const playback = new Audio();
+                playback.muted = true;
+                playback.srcObject = stream;
+                playback.play().catch(error => { if (card.peer === peer) card.error = error.message; });
+                card.playback = playback;
+                streams[card.key] = stream;
+                card.track = track;
+                linkAudio(card.key, stream);
+                track.onmute = track.onunmute = () => route(card);
+                route(card);
+            };
+            await peer.setLocalDescription(await peer.createOffer());
+            await wabGather(peer);
+            if (card.peer !== peer) return;
+            const result = await api('/offer', {id: card.item.microphone_id,
+                session: card.item.session_id, offer: peer.localDescription.toJSON()});
+            if (card.peer === peer) {
+                card.epoch = result.epoch;
+                card.offerAcceptedAt = performance.now();
+            }
+        } catch (error) {
+            if (card.peer !== peer) return;
+            closePeer(card);
+            card.retryAt = performance.now() + 1800;
+            card.error = error.message;
+        }
+    }
+
+    const command = (card, name) => change(card, '/command', {command: name});
+
+    async function change(card, path, payload = {}) {
+        if (card.pending) return;
+        card.pending = true;
+        try {
+            const result = await api(path, {id: card.item.microphone_id, session: card.item.session_id, ...payload});
+            if (path === '/config') Object.assign(card.item.audio_configuration, payload);
+            if (path === '/revoke') card.item.lifecycle = 'revoked';
+            if (path === '/renew') {
+                card.item = result;
+                card.deadline = performance.now() + (result.expires_at - result.created_at) * 1000;
+            }
+            if (path === '/pause') card.item.paused = payload.paused;
+            if (['/renew', '/revoke', '/pause'].includes(path) || payload.command === 'RECONNECT') closePeer(card);
+            card.error = '';
+            route(card);
+        } catch (error) {
+            card.error = error.message;
+        } finally {
+            card.pending = false;
+        }
+    }
+
+    function addCard(item) {
+        const card = {item, key: 'wab-' + item.microphone_id, retryAt: 0, packets: 0};
+        const panel = document.createElement('article');
+        panel.className = 'panel';
+        panel.innerHTML = `
+            <h3 data-ui="title"></h3>
+            <p data-ui="state"></p>
+            <img data-ui="qr" width="180" height="180" alt="QR de vinculación del micrófono" hidden>
+            <p data-ui="expiry"></p>
+            <input data-ui="url" aria-label="Enlace de vinculación" readonly hidden>
+            <button type="button" data-ui="copy">Copiar enlace</button>
+            <div class="row" data-ui="qrActions">
+                <button type="button" data-qr-action="capture">Capturar QR</button>
+                <button type="button" data-qr-action="full">Pantalla completa</button>
+                <button type="button" data-qr-action="jpg">Descargar JPG</button>
+                <button type="button" data-qr-action="png">Descargar PNG</button>
+                <button type="button" data-qr-action="svg">Descargar SVG</button>
+                <button type="button" data-qr-action="copy">Copiar imagen</button>
+                <button type="button" data-qr-action="print">Imprimir QR</button>
+            </div>
+            <p data-ui="qrStatus" role="status"></p>
+            <details open>
+                <summary>Controles del micrófono</summary>
+                <div class="row">
+                    <button type="button" data-ui="start">Activar micrófono</button>
+                    <button type="button" data-ui="stop">Desactivar micrófono</button>
+                    <button type="button" data-ui="mute">Silenciar</button>
+                    <button type="button" data-ui="pause">Desconectar temporalmente</button>
+                    <button type="button" data-ui="reconnect">Reconectar</button>
+                </div>
+                <label><input data-ui="include" data-wab-include type="checkbox"> Incluir en grabación</label>
+                <label><input data-ui="monitor" type="checkbox"> Monitorizar con auriculares</label>
+                <label>Ganancia <input data-ui="gain" type="range" min="0" max="2" step=".01"></label>
+                <meter data-ui="level" aria-label="Nivel del micrófono en dBFS" min="-60" max="0" low="-45" high="-6"></meter>
+                <canvas data-ui="wave" width="240" height="40" aria-label="Forma de onda en tiempo real"></canvas>
+                <p data-ui="latency"></p>
+                <details>
+                    <summary>Configuración avanzada</summary>
+                    <label>Nombre <input data-ui="name" maxlength="80"></label>
+                    <label>Orden <input data-ui="position" type="number" min="-100000" max="100000"></label>
+                    <label><input data-ui="iso" class="isoPick" type="checkbox"> Grabar pista ISO</label>
+                    <button type="button" data-ui="status">Consultar teléfono</button>
+                    <button type="button" data-ui="renew">Renovar código QR</button>
+                    <button type="button" data-ui="revoke">Revocar vinculación</button>
+                    <p data-ui="history"></p>
+                </details>
+                <p data-ui="message" class="muted"></p>
+            </details>`;
+        card.panel = panel;
+        card.ui = Object.fromEntries([...panel.querySelectorAll('[data-ui]')].map(node => [node.dataset.ui, node]));
+        const ui = card.ui;
+        qrCenter?.bind(card, () => validQr(card));
+        ui.qrActions.hidden = !qrCenter;
+        ui.iso.value = card.key;
+        ui.copy.onclick = async () => {
+            if (!validQr(card)) return;
+            const {url, session_id: session} = card.item;
+            try {
+                await navigator.clipboard.writeText(url);
+                ui.url.hidden = true;
+                ui.url.value = '';
+                ui.qrStatus.textContent = 'Enlace copiado.';
+            } catch {
+                if (!validQr(card) || card.item.session_id !== session) return;
+                ui.url.value = url;
+                ui.url.hidden = false;
+                ui.url.select();
+            }
+        };
+        ui.start.onclick = async () => {
+            try { await initAudio(); await command(card, 'REQUEST_MIC_START'); }
+            catch (error) { card.error = error.message; }
+        };
+        ui.stop.onclick = () => command(card, 'MIC_STOP');
+        ui.mute.onclick = async () => {
+            const muted = !card.item.audio_configuration.muted;
+            await change(card, '/config', {muted});
+        };
+        ui.pause.onclick = () => change(card, '/pause', {paused: !card.item.paused});
+        ui.reconnect.onclick = () => card.item.paused
+            ? change(card, '/pause', {paused: false}) : command(card, 'RECONNECT');
+        ui.status.onclick = () => command(card, 'REQUEST_STATUS');
+        ui.monitor.onchange = async () => {
+            try { if (ui.monitor.checked) await initAudio(); }
+            catch (error) { ui.monitor.checked = false; card.error = error.message; }
+            route(card);
+        };
+        for (const field of ['name', 'gain', 'position']) {
+            ui[field].onchange = () => change(card, '/config',
+                {[field]: field === 'name' ? ui[field].value.trim() : Number(ui[field].value)});
+        }
+        ui.include.onchange = () => change(card, '/config', {included: ui.include.checked});
+        ui.renew.onclick = () => {
+            if (card.item.lifecycle !== 'valid' || confirm('¿Sustituir este QR y volver a vincular el teléfono?')) change(card, '/renew');
+        };
+        ui.revoke.onclick = () => {
+            if (confirm('¿Revocar la vinculación de este teléfono?')) change(card, '/revoke');
+        };
+        cards.set(item.microphone_id, card);
+        return card;
+    }
+
+    function render(card) {
+        const {item, ui} = card, cfg = item.audio_configuration;
+        const valid = validQr(card);
+        const connected = card.peer?.connectionState === 'connected';
+        const live = connected && card.receiving && !card.track?.muted && item.microphone_status === 'capturing';
+        ui.title.textContent = cfg.name;
+        ui.state.textContent = item.lifecycle === 'revoked' ? 'Sesión revocada' :
+            !valid ? 'Sesión vencida' : !online ? 'Reconectando' :
+            !item.device_id ? 'Esperando vinculación' :
+            item.paused || !item.online ? 'Desconectado temporalmente' :
+            item.microphone_status === 'error' ? 'Error de captura' :
+            item.microphone_status === 'permission' ? 'Esperando autorización en el teléfono' :
+            (cfg.muted || item.microphone_status === 'muted') ? 'Silenciado' :
+            live ? (active() && nodes[card.key]?.recordGate.gain.value ? 'Grabando' : 'Micrófono activo') :
+            connected ? 'Conectado' : card.error ? 'Reconectando' : card.peer ? 'Conectando' : 'Vinculado';
+        ui.qr.hidden = !valid;
+        if (!valid) { ui.qr.removeAttribute('src'); ui.url.hidden = true; }
+        else if (item.qr && ui.qr.getAttribute('src') !== item.qr) ui.qr.src = item.qr;
+        if (!valid || ui.url.value !== item.url) { ui.url.hidden = true; ui.url.value = ''; }
+        ui.qrActions.querySelectorAll('button').forEach(button => { button.disabled = !valid || !item.qr; });
+        const seconds = Math.max(0, Math.ceil((card.deadline - performance.now()) / 1000));
+        const remaining = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+            .map(value => String(value).padStart(2, '0')).join(':');
+        ui.expiry.textContent = (valid ? remaining + ' · Vence ' : 'Vencimiento programado ') +
+            new Date(item.expires_at * 1000).toLocaleString('es');
+        for (const field of ['name', 'gain', 'position']) {
+            if (!card.pending && document.activeElement !== ui[field]) ui[field].value = cfg[field];
+        }
+        if (!card.pending) ui.include.checked = cfg.included;
+        ui.mute.textContent = cfg.muted ? 'Reactivar audio' : 'Silenciar';
+        ui.pause.textContent = item.paused ? 'Reanudar conexión' : 'Desconectar temporalmente';
+        for (const control of ['start', 'stop', 'status']) {
+            ui[control].disabled = !online || !valid || !item.online || card.pending;
+        }
+        ui.reconnect.disabled = !online || !valid || (!item.online && !item.paused) || card.pending;
+        ui.pause.disabled = !online || !valid || !item.device_id || card.pending;
+        ui.mute.disabled = !online || !valid || card.pending;
+        ui.start.disabled ||= item.paused;
+        ui.copy.disabled = !valid;
+        ui.revoke.disabled = !online || !valid || card.pending;
+        ui.renew.disabled = !online || card.pending;
+        ui.latency.textContent = card.rtt || 'RTT ICE sin medición';
+        ui.history.textContent = item.history.map(event =>
+            new Date(event.at * 1000).toLocaleString('es') + ' · ' + historyLabels[event.status]).join(' / ');
+        ui.message.textContent = [card.error, item.capture_error, item.result?.message,
+            valid && (item.host !== card.host || (item.port || 8767) !== card.port) ? 'La dirección anterior del QR debe seguir resolviendo a este equipo. Renueva si dejó de ser accesible.' : '',
+            live && audio?.state !== 'running' ? 'Pulsa Activar micrófono o Monitorizar para habilitar el audio en Cinema Recorder.' : '',
+        ].filter(Boolean).join(' · ');
+    }
+
+    async function refreshPeer(card, pollStarted) {
+        const item = card.item;
+        if (item.lifecycle !== 'valid' || !item.online || item.paused) {
+            closePeer(card);
+            return;
+        }
+        const peer = card.peer;
+        if (peer && (['failed', 'closed'].includes(peer.connectionState) ||
+            (card.epoch && card.epoch !== item.epoch && pollStarted >= card.offerAcceptedAt) ||
+            (peer.connectionState !== 'connected' && performance.now() > card.connectBy))) {
+            closePeer(card);
+            card.error = 'Transporte WebRTC interrumpido. Comprueba la red local.';
+            card.retryAt = performance.now() + 1000;
+        }
+        if (!card.peer) {
+            negotiate(card);
+            return;
+        }
+        if (card.pollingPeer === peer) return;
+        card.pollingPeer = peer;
+        try {
+            if (item.answer && item.epoch === card.epoch && peer.signalingState === 'have-local-offer') {
+                await peer.setRemoteDescription(item.answer);
+            }
+            if (card.peer !== peer) return;
+            if (peer.connectionState === 'connected') {
+                await measureTransport(card, peer);
+                if (card.peer !== peer) return;
+                if (card.receiving || item.microphone_status !== 'capturing') {
+                    card.captureWait = 0;
+                    card.error = '';
+                } else {
+                    card.captureWait ||= performance.now();
+                    if (performance.now() - card.captureWait > 6000) {
+                        throw Error('El teléfono confirmó captura, pero no llegan paquetes de audio. Reconectando.');
+                    }
+                }
+            }
+        } catch (error) {
+            if (card.peer === peer) {
+                card.error = error.message;
+                closePeer(card);
+                card.retryAt = performance.now() + 1000;
+            }
+        } finally {
+            if (card.pollingPeer === peer) card.pollingPeer = null;
+        }
+        route(card);
+    }
+
+    add.onclick = async () => {
+        if (!online || adding) return;
+        add.disabled = adding = true;
+        addError = '';
+        try { await api('/add'); }
+        catch (error) { addError = 'No se pudo generar el QR. ' + error.message; }
+        finally { adding = false; wake?.(); }
+    };
+
+    retry.hidden = false;
+    retry.onclick = () => {
+        retry.disabled = true;
+        status.textContent = 'Comprobando el servicio WAB…';
+        wake?.();
+    };
+
+    window.addEventListener('pagehide', () => {
+        closed = true;
+        wake?.();
+        for (const card of cards.values()) closePeer(card);
+    });
+    window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+
+    setInterval(() => {
+        qrCenter?.closeExpired();
+        for (const card of cards.values()) {
+            if (card.peer && (performance.now() >= card.deadline || performance.now() - lastPoll >= 8000)) closePeer(card);
+            route(card);
+            const node = nodes[card.key], canvas = card.ui.wave, context = canvas.getContext('2d');
+            context.clearRect(0, 0, canvas.width, canvas.height);
+            let peak = 0;
+            if (card.receiving && card.item.microphone_status === 'capturing' && node && audio.state === 'running') {
+                node.analyser.getFloatTimeDomainData(node.buf);
+                context.beginPath();
+                node.buf.forEach((value, index) => {
+                    peak = Math.max(peak, Math.abs(value));
+                    const x = index * canvas.width / (node.buf.length - 1);
+                    const y = (1 - value) * canvas.height / 2;
+                    if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+                });
+                context.strokeStyle = '#45e3cb';
+                context.stroke();
+            }
+            card.ui.level.value = Math.max(-60, 20 * Math.log10(peak));
+            render(card);
+        }
+    }, 150);
+
+    async function recover() {
+        status.textContent = 'Comprobando el servicio WAB…';
+        while (!closed) {
+            try {
+                if (!operatorToken) {
+                    const health = await fetch(base + '/health', {
+                        cache: 'no-store', signal: AbortSignal.timeout(3500),
+                    });
+                    if (!health.ok) throw Error('/health: HTTP ' + health.status);
+                    if ((await health.json()).version !== 3) throw Error('Se requiere WAB 3');
+                    operatorToken = (await api('/bootstrap')).token;
+                    if (!operatorToken) throw Error('WAB no entregó una credencial de operador');
+                }
+                const known = Object.fromEntries([...cards].map(([id, card]) => [id, card.item.session_id]));
+                const started = performance.now();
+                const list = await api('/list', {known});
+                if (closed) break;
+                online = true;
+                lastPoll = performance.now();
+                if (boot !== list.boot) for (const card of cards.values()) closePeer(card);
+                boot = list.boot;
+                slots = list.slots;
+                const ordered = list.items.sort((a, b) => a.audio_configuration.position - b.audio_configuration.position ||
+                    (a.slot_created_at || a.created_at) - (b.slot_created_at || b.created_at) ||
+                    a.microphone_id.localeCompare(b.microphone_id));
+                ordered.forEach((item, index) => {
+                    const card = cards.get(item.microphone_id) || addCard(item);
+                    if (card.item.session_id !== item.session_id) closePeer(card);
+                    else item.qr ||= card.item.qr;
+                    card.item = item;
+                    card.host = list.host;
+                    card.port = list.port;
+                    card.deadline = started + (item.expires_at - list.now) * 1000;
+                    const container = $('wabCards');
+                    if (container.children[index] !== card.panel) container.insertBefore(card.panel, container.children[index] || null);
+                    refreshPeer(card, started).catch(error => { card.error = error.message; });
+                    render(card);
+                });
+                add.disabled = adding || list.items.length >= slots;
+                status.textContent = (list.items.length
+                    ? `WAB conectado · ${list.items.length} de ${slots} espacios configurados`
+                    : 'WAB conectado · Disponible para vincular teléfonos') + (addError ? ' · ' + addError : '');
+                const running = [...cards.values()].filter(card => card.peer?.connectionState === 'connected').length;
+                diagnostic(`Servidor HTTPS ${list.host}:${list.port} · ${running} transportes conectados · Mezclador ${audio?.state || 'sin inicializar'} · Grabador ${rec?.state || 'inactivo'}${fault ? ' · ' + fault : ''}`);
+            } catch (error) {
+                operatorToken = null;
+                online = false;
+                for (const card of cards.values()) closePeer(card);
+                add.disabled = true;
+                status.textContent = error.status === 409 ? 'WAB conectado · ' + error.message :
+                    'Servicio WAB no disponible. Pulsa Iniciar servicio WAB.';
+                diagnostic(base + ' · ' + error.message);
+            }
+            if (closed) break;
+            retry.disabled = online;
+            await new Promise(resolve => {
+                const timer = setTimeout(() => wake(), online ? 650 : 3000);
+                wake = () => { clearTimeout(timer); wake = null; resolve(); };
+            });
+        }
+    }
+
+    recover();
+})();
