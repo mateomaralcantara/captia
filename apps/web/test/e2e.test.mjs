@@ -174,7 +174,7 @@ before(async () => {
   webUrl = `http://127.0.0.1:${webPort}`;
   start("node", [path.join(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--port", String(webPort), "--hostname", "127.0.0.1"], {
     CAPTIA_API_URL: `http://127.0.0.1:${apiPort}`, SUPABASE_URL: authUrl, SUPABASE_PUBLISHABLE_KEY: "publishable-e2e",
-    NODE_ENV: "production",
+    NODE_ENV: "production", CAPTIA_UPDATE_CENTER: "true",
   }, path.join(root, "apps/web"));
   await waitFor(`${webUrl}/login`);
 
@@ -436,6 +436,9 @@ test("TEST 001/003/009/012 — el administrador inicia sesión, crea una organiz
   const page = await browser.newPage();
   page.on("dialog", (d) => d.accept());
   await login(page, users.root);
+  await page.goto(`${webUrl}/configuracion`);
+  await page.getByRole("heading", { name: "CAPTIA Update Center" }).waitFor();
+  await page.getByRole("link", { name: "Despliegues y rollback de API" }).waitFor();
   await page.goto(`${webUrl}/administracion`);
 
   // Resumen con datos reales de la base.

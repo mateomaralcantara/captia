@@ -28,14 +28,23 @@ before(async () => {
   tA = await tokenFor(adminA);
   tB = await tokenFor(adminB);
 
-  const a = await call(h, "POST", "/v1/organizations", { token: tSuper, body: { name: "Empresa A", slug: slug("a"), addCreatorAsMember: false } });
-  const b = await call(h, "POST", "/v1/organizations", { token: tSuper, body: { name: "Empresa B", slug: slug("b"), addCreatorAsMember: false } });
+  const a = await call(h, "POST", "/v1/organizations", { token: tSuper, body: { name: "Empresa A", slug: slug("a"), addCreatorAsMember: true } });
+  const b = await call(h, "POST", "/v1/organizations", { token: tSuper, body: { name: "Empresa B", slug: slug("b"), addCreatorAsMember: true } });
   assert.equal(a.status, 201);
   orgA = a.body;
   orgB = b.body;
   for (const [org, user, role] of [[orgA, adminA, "org_admin"], [orgB, adminB, "org_admin"], [orgA, operatorA, "operator"]] as const) {
     const r = await call(h, "POST", `/v1/organizations/${org.id}/members`, { token: tSuper, body: { email: user.email, roleKey: role } });
     assert.equal(r.status, 201, JSON.stringify(r.body));
+  }
+  // Once each real test admin exists, restore the single-admin fixture.
+  for (const org of [orgA, orgB]) {
+    const { rows: [creator] } = await h.db.query(
+      "select id from core.organization_members where organization_id = $1 and user_id = $2",
+      [org.id, superadmin.id],
+    );
+    const removed = await call(h, "DELETE", `/v1/organizations/${org.id}/members/${creator.id}`, { token: tSuper });
+    assert.equal(removed.status, 204, JSON.stringify(removed.body));
   }
 });
 

@@ -19,10 +19,11 @@ before(async () => {
   adminB = await createUser(db, "admin-b");
 
   orgA = await asUser(db, superadmin, async (c) =>
-    (await c.query("select * from core.create_organization($1, $2, false)", ["Empresa A", slug("a")])).rows[0]);
+    (await c.query("select * from core.create_organization($1, $2, true)", ["Empresa A", slug("a")])).rows[0]);
   orgB = await asUser(db, superadmin, async (c) =>
-    (await c.query("select * from core.create_organization($1, $2, false)", ["Empresa B", slug("b")])).rows[0]);
+    (await c.query("select * from core.create_organization($1, $2, true)", ["Empresa B", slug("b")])).rows[0]);
 
+  // The creator needs an active membership to delegate production.operate.
   await asUser(db, superadmin, async (c) => {
     await c.query("select core.add_organization_member($1, $2, 'org_admin')", [orgA.id, adminA.email]);
     await c.query("select core.add_organization_member($1, $2, 'org_admin')", [orgB.id, adminB.email]);
@@ -156,21 +157,22 @@ describe("TEST 009 — permisos", () => {
 
   test("no se puede quitar ni degradar al último administrador", async () => {
     const org = await asUser(db, superadmin, async (c) =>
-      (await c.query("select * from core.create_organization('Solo', $1, false)", [slug("solo")])).rows[0]);
-    const admin = await createUser(db, "lastadmin");
-    const member = await asUser(db, superadmin, async (c) =>
-      (await c.query("select * from core.add_organization_member($1, $2, 'org_admin')", [org.id, admin.email])).rows[0]);
+      (await c.query("select * from core.create_organization('Solo', $1, true)", [slug("solo")])).rows[0]);
+    const { rows: [member] } = await db.query(
+      "select id from core.organization_members where organization_id = $1 and user_id = $2",
+      [org.id, superadmin.id],
+    );
 
-    await expectPgError(asUser(db, admin, (c) => c.query("select core.remove_organization_member($1)", [member.id])), "CA409", "last_admin");
+    await expectPgError(asUser(db, superadmin, (c) => c.query("select core.remove_organization_member($1)", [member.id])), "CA409", "last_admin");
     await expectPgError(
-      asUser(db, admin, (c) => c.query("select core.update_organization_member($1, 'user')", [member.id])),
+      asUser(db, superadmin, (c) => c.query("select core.update_organization_member($1, 'user')", [member.id])),
       "CA409", "last_admin",
     );
   });
 
   test("un miembro de una organización suspendida pierde el acceso; la plataforma no", async () => {
     const org = await asUser(db, superadmin, async (c) =>
-      (await c.query("select * from core.create_organization('Suspendible', $1, false)", [slug("s")])).rows[0]);
+      (await c.query("select * from core.create_organization('Suspendible', $1, true)", [slug("s")])).rows[0]);
     const admin = await createUser(db, "susp");
     await asUser(db, superadmin, (c) => c.query("select core.add_organization_member($1, $2, 'org_admin')", [org.id, admin.email]));
     await asUser(db, superadmin, (c) => c.query("select core.update_organization($1, null, 'suspended')", [org.id]));
