@@ -39,7 +39,10 @@ class Publisher:
             c.executescript('''CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,platform TEXT NOT NULL,remote_id TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,secret BLOB,UNIQUE(platform,remote_id));
 CREATE TABLE IF NOT EXISTS campaigns(id TEXT PRIMARY KEY,name TEXT NOT NULL,config TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL,error TEXT);
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,campaign TEXT NOT NULL,account TEXT NOT NULL,media TEXT NOT NULL,fingerprint TEXT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,tags TEXT NOT NULL,status TEXT NOT NULL,due TEXT,remote_id TEXT,remote_url TEXT,error TEXT,metrics TEXT,metrics_requested INTEGER DEFAULT 0,finished TEXT, UNIQUE(campaign,account,media));
-CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message TEXT NOT NULL);''')
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEXT NOT NULL, revision INTEGER NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL, changes TEXT NOT NULL);''')
+            columns={row['name'] for row in c.execute('PRAGMA table_info(campaigns)')}
+            if 'revision' not in columns: c.execute('ALTER TABLE campaigns ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
     @contextmanager
     def conn(self):
         c=sqlite3.connect(self.db,timeout=15); c.row_factory=sqlite3.Row
@@ -69,7 +72,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message
             """)]
     def state(self):
         with self.conn() as c:
-            return {'accounts':[dict(r) for r in c.execute('SELECT id,platform,remote_id,name,enabled FROM accounts ORDER BY name')], 'campaigns':[{**dict(r), 'config':json.loads(r['config'])} for r in c.execute('SELECT id,name,status,created,error,config FROM campaigns ORDER BY created DESC')], 'tasks':[dict(r) for r in c.execute('SELECT t.*,a.name account_name,a.platform FROM tasks t JOIN accounts a ON a.id=t.account ORDER BY COALESCE(t.due,\'\') DESC')], 'audit':[dict(r) for r in c.execute('SELECT at,message FROM audit ORDER BY id DESC LIMIT 80')], 'families':FAMILIES,'oauth_dependencies':all(importlib.util.find_spec(n) is not None for n in ('googleapiclient','google_auth_oauthlib'))}
+            return {'accounts':[dict(r) for r in c.execute('SELECT id,platform,remote_id,name,enabled FROM accounts ORDER BY name')], 'campaigns':[{**dict(r), 'config':json.loads(r['config'])} for r in c.execute('SELECT id,name,status,created,error,config,revision FROM campaigns ORDER BY created DESC')], 'tasks':[dict(r) for r in c.execute('SELECT t.*,a.name account_name,a.platform FROM tasks t JOIN accounts a ON a.id=t.account ORDER BY COALESCE(t.due,\'\') DESC')], 'history':[dict(r) for r in c.execute('SELECT campaign,revision,at,actor,changes FROM campaign_history ORDER BY id DESC LIMIT 200')], 'audit':[dict(r) for r in c.execute('SELECT at,message FROM audit ORDER BY id DESC LIMIT 80')], 'families':FAMILIES,'oauth_dependencies':all(importlib.util.find_spec(n) is not None for n in ('googleapiclient','google_auth_oauthlib'))}
     def action(self,p,d):
         if p=='account':
             if d.get('platform') not in ('facebook','instagram','tiktok'): raise ValueError('YouTube se conecta con OAuth desde el asistente local')
@@ -85,12 +88,35 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message
             tags=d.get('tags',[])
             if not title or len(title)>100 or len(description)>5000 or not isinstance(tags,list) or len(tags)>8 or any(not isinstance(x,str) or len(x)>40 for x in tags): raise ValueError('Metadatos inválidos')
             with self.conn() as c:
-                if c.execute("UPDATE tasks SET title=?,description=?,tags=? WHERE id=? AND status='draft'",(title,description,json.dumps(tags),d.get('id'))).rowcount!=1: raise ValueError('Solo se editan borradores')
+                c.execute('BEGIN IMMEDIATE')
+                task=c.execute("SELECT * FROM tasks WHERE id=? AND status IN ('draft','scheduled','manual_ready')",(d.get('id'),)).fetchone()
+                if not task: raise ValueError('La tarea se ejecuta o está completada; no se modificó')
+                campaign=c.execute('SELECT revision FROM campaigns WHERE id=?',(task['campaign'],)).fetchone()
+                if d.get('revision') is not None and campaign['revision']!=d['revision']: raise ValueError('Conflicto de edición; recarga la campaña')
+                c.execute("UPDATE tasks SET title=?,description=?,tags=? WHERE id=? AND status IN ('draft','scheduled','manual_ready')",(title,description,json.dumps(tags),d.get('id')))
+                self._history(c,task['campaign'],'task_editor',{'task_id':task['id'],'title':title,'description':description,'tags':tags})
             return {'saved':True}
-        if p=='pause':
+        if p in ('pause','resume'):
             with self.conn() as c:
-                c.execute("UPDATE tasks SET status='cancelled' WHERE campaign=? AND status IN ('draft','scheduled','manual_ready')",(d.get('id'),)); c.execute("UPDATE campaigns SET status='cancelled' WHERE id=? AND status IN ('draft','approved','queued','preparing')",(d.get('id'),)); self.audit(c,'Campaña cancelada: tareas no iniciadas')
-            return {'cancelled':True}
+                c.execute('BEGIN IMMEDIATE'); cam=c.execute('SELECT id,status FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
+                expected='approved' if p=='pause' else 'paused'; target='paused' if p=='pause' else 'approved'
+                if not cam or cam['status']!=expected: raise ValueError('Campaign state changed; refresh before retrying')
+                if p=='pause' and c.execute("SELECT 1 FROM tasks WHERE campaign=? AND status='uploading'",(cam['id'],)).fetchone(): raise ValueError('An active task prevents pausing')
+                c.execute('UPDATE campaigns SET status=? WHERE id=?',(target,cam['id']))
+                self._history(c,cam['id'],'operator',{'status':{'from':expected,'to':target}})
+            return {'paused':p=='pause','resumed':p=='resume'}
+        if p=='campaign_edit': return self.edit_campaign(d)
+        if p=='duplicate': return self.duplicate(d)
+        if p=='task_reschedule':
+            due=date(d.get('due'))
+            if due<=now(): raise ValueError('Reschedule time must be in the future')
+            with self.conn() as c:
+                c.execute('BEGIN IMMEDIATE'); task=c.execute("SELECT id,campaign,status FROM tasks WHERE id=? AND status IN ('draft','scheduled','manual_ready')",(d.get('id'),)).fetchone()
+                if not task: raise ValueError('Task is executing or complete')
+                c.execute("UPDATE tasks SET due=?,status='scheduled' WHERE id=? AND status IN ('draft','scheduled','manual_ready')",(stamp(due),task['id']))
+                self._history(c,task['campaign'],'operator',{'task_id':task['id'],'due':stamp(due)})
+            return {'scheduled':True}
+        if p=='task_reassign': return self.reassign_task(d)
         if p=='manual_done':
             url=str(d.get('url','')).strip()
             if d.get('confirmed') is not True or not re.fullmatch(r'https://[^\s]{1,500}',url): raise ValueError('Confirma publicación manual e indica URL HTTPS')
@@ -103,6 +129,55 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message
                 if c.execute("UPDATE tasks SET metrics_requested=1 WHERE id=? AND remote_id IS NOT NULL AND status IN ('uploaded','review')",(d.get('id'),)).rowcount!=1: raise ValueError('No hay identificador remoto verificable')
             return {'queued':True}
         raise ValueError('Acción desconocida')
+    def _history(self,c,campaign,actor,changes):
+        c.execute('UPDATE campaigns SET revision=revision+1 WHERE id=?',(campaign,))
+        revision=c.execute('SELECT revision FROM campaigns WHERE id=?',(campaign,)).fetchone()[0]
+        c.execute('INSERT INTO campaign_history(campaign,revision,at,actor,changes) VALUES(?,?,?,?,?)',(campaign,revision,stamp(),actor,json.dumps(changes,ensure_ascii=False,sort_keys=True)))
+        self.audit(c,'Campaign edit '+json.dumps(changes,ensure_ascii=False,sort_keys=True))
+    def edit_campaign(self,d):
+        name=str(d.get('name','')).strip(); frequency=d.get('frequency'); start=date(d.get('start'))
+        if not name or len(name)>120 or type(frequency) is not int or not 1<=frequency<=5: raise ValueError('Valid name, frequency (1-5), and date required')
+        with self.conn() as c:
+            c.execute('BEGIN IMMEDIATE'); cam=c.execute('SELECT * FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
+            if not cam or cam['status'] not in ('approved','paused','draft'): raise ValueError('Campaign is not editable')
+            if d.get('revision') is not None and cam['revision']!=d['revision']: raise ValueError('Edit conflict; reload campaign')
+            if c.execute("SELECT 1 FROM tasks WHERE campaign=? AND status='uploading'",(cam['id'],)).fetchone(): raise ValueError('An active task prevents editing')
+            cfg=json.loads(cam['config']); before={'name':cam['name'],'start':cfg.get('start'),'frequency':cfg.get('frequency')}
+            cfg.update(start=stamp(start),frequency=frequency); step=timedelta(hours=24/frequency); due=max(start,now())
+            rows=c.execute("SELECT id,status FROM tasks WHERE campaign=? AND status IN ('scheduled','draft','manual_ready') ORDER BY COALESCE(due,?)",(cam['id'],stamp(start))).fetchall()
+            for row in rows:
+                planned=stamp(due) if row['status']=='scheduled' else None
+                c.execute("UPDATE tasks SET due=? WHERE id=? AND status IN ('scheduled','draft','manual_ready')",(planned,row['id'])); due+=step
+            c.execute('UPDATE campaigns SET name=?,config=? WHERE id=?',(name,json.dumps(cfg),cam['id']))
+            self._history(c,cam['id'],'operator',{'campaign':{'from':before,'to':{'name':name,'start':cfg['start'],'frequency':frequency}},'rescheduled_pending':len(rows)})
+        return {'saved':True,'rescheduled':len(rows)}
+    def duplicate(self,d):
+        with self.conn() as c:
+            c.execute('BEGIN IMMEDIATE'); cam=c.execute('SELECT * FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
+            if not cam: raise ValueError('Campaign not found')
+            cfg=json.loads(cam['config']); cfg['start']=stamp(max(now()+timedelta(minutes=5),date(cfg['start'])))
+            cid=ident(); name=(str(d.get('name') or cam['name']+' (copy)').strip() or 'Campaign (copy)')[:120]
+            c.execute('INSERT INTO campaigns(id,name,config,status,created,error) VALUES(?,?,?,?,?,NULL)',(cid,name,json.dumps(cfg),'draft',stamp()))
+            rows=c.execute("SELECT * FROM tasks WHERE campaign=? AND status IN ('draft','scheduled','manual_ready') ORDER BY COALESCE(due,'')",(cam['id'],)).fetchall()
+            for row in rows: c.execute('INSERT INTO tasks(id,campaign,account,media,fingerprint,title,description,tags,status) VALUES(?,?,?,?,?,?,?,?,\'draft\')',(ident(),cid,row['account'],row['media'],row['fingerprint'],row['title'],row['description'],row['tags']))
+            self._history(c,cid,'operator',{'duplicated_from':cam['id'],'pending_tasks_copied_as_drafts':len(rows)})
+        return {'id':cid,'drafts':len(rows)}
+    def reassign_task(self,d):
+        account=str(d.get('account','')); media=str(d.get('media',''))
+        item=self.lookup('media',media)
+        if not item or item.get('kind')!='clip': raise ValueError('Selected media is not a registered clip')
+        path=self.media_path(item); digest=hashlib.sha256()
+        with path.open('rb') as stream:
+            for block in iter(lambda:stream.read(1024*1024),b''): digest.update(block)
+        with self.conn() as c:
+            c.execute('BEGIN IMMEDIATE'); task=c.execute("SELECT * FROM tasks WHERE id=? AND status IN ('draft','scheduled','manual_ready')",(d.get('id'),)).fetchone()
+            if not task: raise ValueError('Task is executing or complete')
+            if not c.execute('SELECT 1 FROM accounts WHERE id=? AND enabled=1',(account,)).fetchone(): raise ValueError('Selected account is not enabled')
+            duplicate=c.execute("SELECT 1 FROM tasks WHERE account=? AND fingerprint=? AND id<>? AND status NOT IN ('draft','cancelled','duplicate')",(account,digest.hexdigest(),task['id'])).fetchone()
+            if duplicate: raise ValueError('This account already has this clip in an active or completed task')
+            c.execute("UPDATE tasks SET account=?,media=?,fingerprint=? WHERE id=? AND status IN ('draft','scheduled','manual_ready')",(account,media,digest.hexdigest(),task['id']))
+            self._history(c,task['campaign'],'operator',{'task_id':task['id'],'account':account,'media':media})
+        return {'saved':True}
     def create(self,d):
         media=d.get('media'); accounts=d.get('accounts'); freq=d.get('frequency'); start=date(d.get('start'))
         if not isinstance(media,list) or not 1<=len(set(media))<=20 or not isinstance(accounts,list) or not 1<=len(set(accounts))<=30: raise ValueError('Selecciona 1–20 clips y 1–30 cuentas')
@@ -211,7 +286,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,message
         # Called by existing sequential CAPTIA worker; never starts Android or another model process.
         with self.conn() as c:
             c.execute('BEGIN IMMEDIATE')
-            t=c.execute("SELECT * FROM tasks WHERE status='scheduled' AND due<=? ORDER BY due LIMIT 1",(stamp(),)).fetchone()
+            t=c.execute("SELECT t.* FROM tasks t JOIN campaigns p ON p.id=t.campaign WHERE t.status='scheduled' AND p.status='approved' AND t.due<=? ORDER BY t.due LIMIT 1",(stamp(),)).fetchone()
             cam=None; metric=None
             if t: c.execute("UPDATE tasks SET status='uploading' WHERE id=?",(t['id'],))
             else:

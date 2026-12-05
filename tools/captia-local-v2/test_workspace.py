@@ -2,9 +2,11 @@
 from base64 import b64decode, b64encode
 from gzip import decompress
 import json
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -13,6 +15,7 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 
 from captia_workspace import ProductionWorkspace
+from captia_publisher import stamp, now
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -46,6 +49,24 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.call("/api/publisher")["accounts"][0]["name"], "Canal")
         self.call("/api/link/start", {"url": "https://example.test/source.mp4"}, expected=422)
         self.assertTrue((self.root / "library" / "monseo" / "monseo.sqlite3").exists())
+
+    def test_publisher_pause_and_resume_over_connect_preserve_scheduled_work(self):
+        self.call("/api/state")
+        database = self.root / "library" / "publisher.sqlite3"
+        due = stamp(now() + __import__("datetime").timedelta(days=2))
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("INSERT INTO accounts(id,platform,remote_id,name) VALUES('account','facebook','page','Test')")
+            config = json.dumps({"start": stamp(now()), "frequency": 1})
+            db.execute("INSERT INTO campaigns(id,name,config,status,created) VALUES('campaign','Test',?,'approved',?)", (config, stamp()))
+            db.execute("INSERT INTO tasks(id,campaign,account,media,fingerprint,title,description,tags,status,due) VALUES('pending','campaign','account','clip','hash','Title','','[]','scheduled',?)", (due,))
+        self.call("/api/publisher/pause", {"id": "campaign"})
+        with closing(sqlite3.connect(database)) as db, db:
+            self.assertEqual(db.execute("SELECT status,due FROM tasks WHERE id='pending'").fetchone(), ("scheduled", due))
+        self.call("/api/publisher/resume", {"id": "campaign"})
+        copied = self.call("/api/publisher/duplicate", {"id": "campaign"})["result"]
+        with closing(sqlite3.connect(database)) as db, db:
+            self.assertEqual(db.execute("SELECT status FROM campaigns WHERE id=?", (copied["id"],)).fetchone()[0], "draft")
+            self.assertEqual(db.execute("SELECT status FROM tasks WHERE campaign=?", (copied["id"],)).fetchone()[0], "draft")
 
     def test_clip_library_recovery_and_editorial_metadata(self):
         self.call("/api/state")

@@ -27,7 +27,8 @@ WRITE = {
     *("/api/monseo/" + name for name in ("channel", "source", "opportunity", "metric", "experiment",
                                         "memory", "enqueue", "stop", "review", "cancel", "retry")),
     *("/api/publisher/" + name for name in ("account", "disable", "campaign", "edit", "approve",
-                                           "pause", "manual_done", "metrics")),
+                                           "pause", "resume", "campaign_edit", "duplicate", "task_reschedule",
+                                           "task_reassign", "manual_done", "metrics")),
 }
 LIMIT = 4 * 1024 * 1024
 TRANSFER_LIMIT = 8 * 1024 * 1024
