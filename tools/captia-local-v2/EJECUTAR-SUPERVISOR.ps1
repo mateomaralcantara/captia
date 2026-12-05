@@ -4,9 +4,13 @@ $Config = Import-Clixml -LiteralPath (Join-Path $State 'installation.xml')
 foreach ($Entry in $Config.Environment.GetEnumerator()) {
     [Environment]::SetEnvironmentVariable($Entry.Key, $Entry.Value, 'Process')
 }
-if ($Config.Token) {
+if ($Config.Token -is [Security.SecureString]) {
     $Credential = [pscredential]::new('captia-connect', $Config.Token)
     $env:CAPTIA_CONNECT_TOKEN = $Credential.GetNetworkCredential().Password
+} elseif (@($Config.ConnectArguments | Where-Object { $_ }).Count -gt 0) {
+    throw 'La credencial CONNECT almacenada no es utilizable. No se inicia otra instancia ni se reemplaza.'
+} else {
+    $env:CAPTIA_CONNECT_TOKEN = $null
 }
 $env:CAPTIA_INFRASTRUCTURE_CONTROL = '1'
 $Options = @{
