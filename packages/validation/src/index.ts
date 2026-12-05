@@ -5,6 +5,32 @@
  */
 import { z } from "zod";
 
+export const InfrastructureReportSchema = z.object({
+  observedAt: z.string().max(80),
+  revision: z.string().max(64).nullable(),
+  cpuPercent: z.number().min(0).max(100).nullable(),
+  ramTotalBytes: z.number().nonnegative(),
+  ramFreeBytes: z.number().nonnegative(),
+  workers: z.object({
+    clipper: z.number().int().nonnegative(), render: z.number().int().nonnegative(),
+    publisher: z.number().int().nonnegative(),
+  }).optional(),
+  gpu: z.array(z.string().max(200)).max(32),
+  disks: z.array(z.object({
+    drive: z.string().max(4), totalBytes: z.number().nonnegative(), freeBytes: z.number().nonnegative(),
+  })).max(64),
+  services: z.array(z.object({
+    id: z.string().max(24),
+    candidates: z.array(z.number().int().positive()).max(200),
+    pids: z.array(z.object({
+      id: z.number().int().positive(), uptimeSeconds: z.number().nonnegative().nullable(),
+    })).max(200),
+    ports: z.array(z.number().int()).max(8),
+    listening: z.array(z.number().int()).max(8),
+    conflict: z.boolean(),
+  })).max(10),
+});
+
 // ---------------------------------------------------------------------------
 // Permisos y roles (deben coincidir con supabase/migrations/*_core.sql)
 // ---------------------------------------------------------------------------

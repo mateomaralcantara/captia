@@ -1,6 +1,7 @@
 // Pruebas HTTP de extremo a extremo contra PostgreSQL real (migraciones aplicadas) con JWT firmados
 // como los de Supabase Auth. Cada bloque cita el TEST de aceptación del prompt maestro.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { after, before, describe, test } from "node:test";
 import { ROUTES } from "../src/openapi.js";
@@ -50,6 +51,44 @@ before(async () => {
 
 after(async () => {
   await h?.close();
+});
+
+test("infraestructura CONNECT exige MFA, limita comandos y reusa solicitudes por equipo", async () => {
+  const route = `/v1/organizations/${orgA.id}/connect`;
+  const registered = await call(h, "POST", route, { token: tA, body: { action: "register", name: "Windows CI" } });
+  assert.equal(registered.status, 201);
+  const body = {
+    action: "enqueue", device: registered.body.deviceId, operation: "workspace",
+    endpoint: "/api/infrastructure", method: "POST",
+    data: { command: "inspect", requestId: "52db0229-83d2-4961-baa0-63c111b4dd62" },
+  };
+  const aal1 = await tokenFor(adminA, { aal: "aal1" });
+  const send = (input = body, token = tA) => call(h, "POST", route, { token, body: input });
+  assert.equal((await send(body, aal1)).body.code, "mfa_required");
+  assert.equal((await send(body, tB)).status, 404);
+  assert.equal((await send({ ...body, data: { ...body.data, command: "shell" } })).status, 422);
+  const [first, second] = await Promise.all([send(), send()]);
+  assert.equal(first.status, 201);
+  assert.equal(second.body.jobId, first.body.jobId);
+  assert.equal((await send({ ...body, data: { ...body.data, command: "backup_code" } })).status, 409);
+  await h.db.query("update captia_connect.jobs set created_at = now() - interval '3 minutes' where id = $1",
+    [first.body.jobId]);
+  const polled = await call(h, "POST", "/v1/connect/poll", { token: registered.body.secret, body: {} });
+  assert.equal(polled.status, 201);
+  assert.equal(polled.body.job, null);
+  const expired = await call(h, "GET", `${route}/jobs/${first.body.jobId}`, { token: tA });
+  assert.equal(expired.body.status, "failed");
+  const fresh = await send({ ...body, data: { ...body.data, requestId: randomUUID() } });
+  const assigned = await call(h, "POST", "/v1/connect/poll", { token: registered.body.secret, body: {} });
+  assert.equal(assigned.body.job.id, fresh.body.jobId);
+  assert.deepEqual(assigned.body.job.input.data.command, "inspect");
+  const completion = await call(h, "POST", "/v1/connect/poll", { token: registered.body.secret,
+    body: { job: fresh.body.jobId, status: "done", progress: 100, result: { http: 200 } } });
+  assert.equal(completion.body.status, "done");
+  const freshResult = `${route}/jobs/${fresh.body.jobId}`;
+  assert.equal((await call(h, "GET", freshResult, { token: aal1 })).body.code, "mfa_required");
+  assert.equal((await call(h, "GET", freshResult, { token: tB })).status, 404);
+  assert.equal((await call(h, "GET", freshResult, { token: tA })).body.result.http, 200);
 });
 
 describe("sistema", () => {

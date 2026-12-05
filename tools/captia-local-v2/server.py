@@ -404,6 +404,14 @@ class Handler(BaseHTTPRequestHandler):
             elif p=='/publisher-pro':
                 b=(ROOT/'publisher-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/api/publisher': self.reply(200,PUBLISHER.state())
+            elif p=='/api/operation-workers':
+                with LOCK:
+                    clipper = sum(j['status'] in ('queued', 'running') for j in STATE['clipper_jobs'])
+                    render = sum(j['status'] in ('queued', 'rendering') for j in STATE['jobs'])
+                with PUBLISHER.conn() as db:
+                    publisher = db.execute("select count(*) from tasks where status in ('scheduled','uploading')").fetchone()[0]
+                    publisher += db.execute("select count(*) from campaigns where status in ('queued','preparing')").fetchone()[0]
+                self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher})
             elif p=='/api/social-hub/accounts': self.reply(200,{'accounts':PUBLISHER.social_accounts()})
             elif p=='/clipper-pro':
                 b=(ROOT/'clipper-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)

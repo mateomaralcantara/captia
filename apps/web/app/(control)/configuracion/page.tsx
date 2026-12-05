@@ -28,6 +28,9 @@ export default async function SettingsPage() {
   return (
     <>
       <PageHeader title={t.settings.title} />
+      <p className="mb-4">
+        <Link className="underline" href="/configuracion/infraestructura">Infraestructura · Centro de Operaciones</Link>
+      </p>
       {showUpdates ? (
         <section className="card mb-8 max-w-2xl">
           <h2 className="mb-3 font-semibold">CAPTIA Update Center</h2>

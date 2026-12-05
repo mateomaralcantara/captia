@@ -1,4 +1,6 @@
 param(
+    [switch]$Report,
+    [string]$StopFile,
     [switch]$StartMissing,
     [switch]$Watch,
     [switch]$EnableWab,
@@ -45,7 +47,7 @@ function Start-MissingService($Name, $Executable, $Arguments) {
 }
 
 try {
-    try { $OwnsMutex = $Mutex.WaitOne(0) }
+    try { $OwnsMutex = $Report -or $Mutex.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $OwnsMutex = $true }
     if (!$OwnsMutex) { throw 'Ya hay un supervisor CAPTIA ejecutándose.' }
     $LocalPort = Get-EnvironmentPort CAPTIA_PORT 8766
@@ -61,12 +63,56 @@ try {
         $env:CAPTIA_SUPERVISOR_CONNECT_ARGS = ConvertTo-Json -InputObject @($ConnectArguments) -Compress
     }
     do {
+        if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { break }
         $Processes = @(Get-CimInstance Win32_Process)
         $Listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
         $Local = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])server\.py(?:[\s"]|$)' })
         $Connect = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])(?:captia_connect|supervised_connect)\.py(?:[\s"]|$)' })
         $Wab = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])wab\.py(?:[\s"]|$)' })
         $Ollama = @($Processes | Where-Object Name -eq 'ollama.exe')
+        if ($Report) {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $Windows = Get-CimInstance Win32_OperatingSystem
+            $Cpu = Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average
+            $Specs = @(
+                @{ id = 'local'; processes = $Local; ports = @($LocalPort) },
+                @{ id = 'connect'; processes = $Connect; ports = @() },
+                @{ id = 'wab'; processes = $Wab; ports = @($LanPort, $WabPort) },
+                @{ id = 'ollama'; processes = $Ollama; ports = @(11434) },
+                @{ id = 'ffmpeg'; processes = @($Processes | Where-Object Name -eq 'ffmpeg.exe'); ports = @() }
+            )
+            $Services = foreach ($Spec in $Specs) {
+                $Ids = @($Spec.processes | Select-Object -ExpandProperty ProcessId)
+                $Roots = @($Spec.processes | Where-Object ParentProcessId -notin $Ids)
+                $Open = @($Listeners | Where-Object LocalPort -in $Spec.ports)
+                $Conflicts = @($Open | Where-Object OwningProcess -notin $Ids)
+                [pscustomobject]@{
+                    id = $Spec.id
+                    candidates = @($Roots | Select-Object -ExpandProperty ProcessId)
+                    pids = @($Spec.processes | ForEach-Object {
+                        @{ id = $_.ProcessId; uptimeSeconds = if ($_.CreationDate) {
+                            [Math]::Max(0, [long](([DateTime]::Now - $_.CreationDate).TotalSeconds))
+                        } else { $null } }
+                    })
+                    ports = $Spec.ports
+                    listening = @($Open.LocalPort | Sort-Object -Unique)
+                    conflict = [bool]$Conflicts.Count
+                }
+            }
+            [pscustomobject]@{
+                observedAt = [DateTimeOffset]::UtcNow.ToString('o')
+                revision = (& git -C $PSScriptRoot rev-parse --short HEAD 2>$null)
+                cpuPercent = $Cpu.Average
+                ramTotalBytes = [long]$Windows.TotalVisibleMemorySize * 1024
+                ramFreeBytes = [long]$Windows.FreePhysicalMemory * 1024
+                gpu = @(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name)
+                disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+                    @{ drive = $_.DeviceID; totalBytes = $_.Size; freeBytes = $_.FreeSpace }
+                })
+                services = @($Services)
+            } | ConvertTo-Json -Depth 8 -Compress
+            return
+        }
         [pscustomobject]@{
             Local = $Local.ProcessId -join ','
             Connect = $Connect.ProcessId -join ','
@@ -93,6 +139,6 @@ try {
     } while ($Watch)
 } finally {
     if ($ConnectArguments) { $env:CAPTIA_SUPERVISOR_CONNECT_ARGS = $Previous }
-    if ($OwnsMutex) { $Mutex.ReleaseMutex() }
+    if ($OwnsMutex -and !$Report) { $Mutex.ReleaseMutex() }
     $Mutex.Dispose()
 }

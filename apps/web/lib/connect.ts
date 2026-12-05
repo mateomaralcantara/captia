@@ -10,6 +10,7 @@ export type ConnectState = {
     operation: string;
     endpoint?: string;
     method?: string;
+    command?: string;
     status: string;
     progress: number;
     created_at: string;

@@ -19,6 +19,7 @@ from urllib.request import build_opener, Request
 from captia_harness import NoRedirect, infer, status
 from captia_monseo import Engine
 from captia_workspace import ProductionWorkspace
+from captia_infrastructure import ENDPOINT as INFRASTRUCTURE_ENDPOINT, execute as infrastructure_command
 
 
 class Cancelled(Exception):
@@ -77,6 +78,9 @@ def execute(workspace, job, poll, production=None):
 
     heartbeat(True)
     operation, data = job["operation"], job["input"]
+    if operation == "workspace" and data.get("endpoint") == INFRASTRUCTURE_ENDPOINT:
+        return infrastructure_command(data, job_id, lambda args, timeout: process(args, heartbeat, timeout, capture=True),
+                                      production)
     if operation == "workspace" and production is not None:
         return production.execute(data, heartbeat)
     if operation == "status":
@@ -163,6 +167,27 @@ def valid_source(name):
     return bool(re.fullmatch(r"[a-z0-9_-]{1,80}\.(mp4|mov|mkv|webm)", name, re.I))
 
 
+def lock_device(device_hash):
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    ctypes.set_last_error(0)
+    handle = kernel.CreateMutexW(None, False, f"Global\\CAPTIA.CONNECT.{device_hash}")
+    error = ctypes.get_last_error()
+    if not handle:
+        raise SystemExit("No se pudo reservar la instancia CONNECT")
+    if error == 183:  # ERROR_ALREADY_EXISTS
+        kernel.CloseHandle(handle)
+        raise SystemExit("Ya hay un agente CONNECT para este equipo")
+    atexit.register(kernel.CloseHandle, handle)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", default="https://captia-8uc5.vercel.app")
@@ -180,6 +205,7 @@ def main():
     if not 1 <= args.local_port <= 65535:
         parser.error("Puerto local inválido")
     device_hash = hashlib.sha256(secret.encode()).hexdigest()
+    lock_device(device_hash)
     workspace = args.workspace.resolve() / device_hash[:24]
     for directory in ("inbox", "exports"):
         (workspace / directory).mkdir(parents=True, exist_ok=True)

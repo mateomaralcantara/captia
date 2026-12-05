@@ -34,10 +34,24 @@ function workspaceSummary(endpoint: string | undefined, result: Record<string, u
   return { http, message };
 }
 
+const infrastructureEndpoint = "/api/infrastructure";
+const infrastructureCommands = new Set(["inspect", "start_supervisor", "backup_code"]);
+
 function jobInput(body: Record<string, unknown>) {
   const { operation, source, start, end, seconds, prompt } = body;
   if (operation === "workspace") {
     const { endpoint, method, data } = body;
+    if (endpoint === infrastructureEndpoint) {
+      if (method !== "POST" || !data || typeof data !== "object" || Array.isArray(data)) {
+        throw new ProblemError("validation_failed");
+      }
+      const fields = data as Record<string, unknown>;
+      if (Object.keys(fields).length !== 2 || typeof fields.command !== "string" ||
+          !infrastructureCommands.has(fields.command)) throw new ProblemError("validation_failed");
+      return { operation, input: { endpoint, method, data: {
+        command: fields.command, requestId: identifier(fields.requestId),
+      } } };
+    }
     if (typeof endpoint !== "string" || !/^\/api\/[a-z-]+(?:\/[a-z_-]+)?$/.test(endpoint) ||
         (method !== "GET" && method !== "POST") ||
         (method === "POST" && (!data || typeof data !== "object" || Array.isArray(data)))) {
@@ -84,9 +98,13 @@ export class ConnectController {
       // This RPC is backend-only. The SQL function checks the original JWT claims and ownership.
       await db.query("reset role");
       const orgId = identifier(org);
-      const input = payload.input as { endpoint?: string; method?: string } | undefined;
+      const input = payload.input as {
+        endpoint?: string; method?: string; data?: { command: string; requestId: string };
+      } | undefined;
+      const infrastructure = input?.endpoint === infrastructureEndpoint;
+      if (infrastructure && authOf(request).aal !== "aal2") throw new ProblemError("mfa_required");
       if (action === "enqueue" && payload.operation === "workspace" &&
-          input?.endpoint === "/api/state" && input.method === "GET") {
+          (infrastructure || input?.endpoint === "/api/state" && input.method === "GET")) {
         await db.query("select core.assert_org_permission($1, 'organization.read'), core.assert_admin_mfa()", [orgId]);
         const { rows: owned } = await db.query(`select d.id from captia_connect.devices d
           join core.organizations o on o.id = d.organization_id and o.status = 'active'
@@ -94,11 +112,22 @@ export class ConnectController {
           join core.role_permissions r on r.role_id = m.role_id and r.permission_key = 'production.operate'
           where d.organization_id = $1 and d.id = $2 and d.owner_id = auth.uid() and not d.revoked for update of d`, [orgId, device]);
         if (owned.length) {
-          const { rows: pending } = await db.query(`select id from captia_connect.jobs
-            where device_id = $1 and operation = 'workspace' and input->>'endpoint' = '/api/state'
-              and input->>'method' = 'GET' and (status = 'queued' or status = 'running' and lease_until >= now())
-            order by created_at, id limit 1`, [device]);
-          if (pending.length) return { deviceId: device, jobId: pending[0].id };
+          if (infrastructure) {
+            const { rows: existing } = await db.query(`select id, input->'data'->>'command' as command
+              from captia_connect.jobs where device_id = $1 and operation = 'workspace'
+                and input->>'endpoint' = $2 and input->'data'->>'requestId' = $3 limit 1`,
+            [device, infrastructureEndpoint, input.data?.requestId]);
+            if (existing[0]) {
+              if (existing[0].command !== input.data?.command) throw new ProblemError("conflict");
+              return { deviceId: device, jobId: existing[0].id };
+            }
+          } else {
+            const { rows: pending } = await db.query(`select id from captia_connect.jobs
+              where device_id = $1 and operation = 'workspace' and input->>'endpoint' = '/api/state'
+                and input->>'method' = 'GET' and (status = 'queued' or status = 'running' and lease_until >= now())
+              order by created_at, id limit 1`, [device]);
+            if (pending.length) return { deviceId: device, jobId: pending[0].id };
+          }
         }
       }
       const { rows } = await db.query("select core.production_connect($1,$2,$3,$4,$5) as data",
@@ -106,7 +135,8 @@ export class ConnectController {
       const data = rows[0].data;
       if (action !== "list" || !data.jobs.length) return data;
       const { rows: details } = await db.query(`select j.id, d.name as device_name,
-        j.input->>'endpoint' as endpoint, j.input->>'method' as method
+        j.input->>'endpoint' as endpoint, j.input->>'method' as method,
+        case when j.input->>'endpoint' = '/api/infrastructure' then j.input->'data'->>'command' end as command
         from captia_connect.jobs j join captia_connect.devices d on d.id = j.device_id
         where d.organization_id = $1 and d.owner_id = auth.uid() and j.id = any($2::uuid[])`,
       [orgId, data.jobs.map((entry: { id: string }) => entry.id)]);
@@ -143,6 +173,7 @@ export class ConnectController {
         [identifier(org), identifier(job)]);
       if (!rows[0]) throw new ProblemError("not_found");
       const { id, endpoint, ...result } = rows[0];
+      if (endpoint === infrastructureEndpoint && auth.aal !== "aal2") throw new ProblemError("mfa_required");
       if (endpoint === "/api/asset_read" && result.status === "done") {
         await db.query("update captia_connect.jobs set result = result - 'gzip' where id = $1", [id]);
       }
@@ -220,6 +251,14 @@ export class ConnectController {
             [rows[0].organization_id, `connect.job.${updated[0].status}`, job, { device_id: device }]);
         }
       } else {
+        await db.query(`with expired as (
+          update captia_connect.jobs set status = 'failed',
+            result = jsonb_build_object('message', 'Solicitud de infraestructura vencida.', 'finished_at', now())
+          where device_id = $1 and status = 'queued' and operation = 'workspace' and input->>'endpoint' = $2
+            and created_at < now() - interval '2 minutes'
+          returning id
+        ) select core.write_audit($3, 'connect.job.expired', 'connect_job', id, '{}'::jsonb, 'system') from expired`,
+        [device, infrastructureEndpoint, rows[0].organization_id]);
         const { rows: claimed } = await db.query(`update captia_connect.jobs set status = 'running',
           result = jsonb_build_object('started_at', now()),
           lease_until = now() + interval '45 seconds'
