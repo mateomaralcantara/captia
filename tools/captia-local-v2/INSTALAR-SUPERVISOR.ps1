@@ -5,6 +5,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$InstallerMutex = [Threading.Mutex]::new($false, 'Global\CAPTIA.Infrastructure.Install')
+$OwnsInstallerMutex = $false
+try {
+    try { $OwnsInstallerMutex = $InstallerMutex.WaitOne(15000) }
+    catch [Threading.AbandonedMutexException] { $OwnsInstallerMutex = $true }
+    if (!$OwnsInstallerMutex) { throw 'Hay otra instalación de CAPTIA en curso.' }
 $Name = 'CAPTIA Infrastructure'
 if (Get-ScheduledTask -TaskName $Name -TaskPath '\' -ErrorAction SilentlyContinue) {
     Write-Output 'CAPTIA Infrastructure ya está instalado.'
@@ -44,3 +50,7 @@ $Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhen
 Register-ScheduledTask -TaskName $Name -TaskPath '\' -Action $Action -Trigger $Trigger `
     -Principal $Principal -Settings $Settings | Out-Null
 Start-ScheduledTask -TaskName $Name -TaskPath '\'
+} finally {
+    if ($OwnsInstallerMutex) { $InstallerMutex.ReleaseMutex() }
+    $InstallerMutex.Dispose()
+}

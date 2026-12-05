@@ -22,10 +22,22 @@ El agente usa la conexión HTTPS saliente de CONNECT. El backend exige MFA para 
 |---|---|
 | Medir estado y detectar duplicados | CPU, RAM, discos, modelos de GPU visibles para Windows, revisión del repositorio, PID, puertos y tiempo de actividad. Los PIDs candidatos se agrupan por parentesco para evitar contar un lanzamiento mediante Python de entorno virtual como dos servicios. |
 | Iniciar supervisor y servicios configurados | Inicia la tarea registrada si está lista. El supervisor comprueba identidad y ocupación de puertos antes de iniciar procesos ausentes. CONNECT debe estar disponible para recibir la solicitud. |
+| Iniciar CAPTIA LOCAL, WAB u Ollama | El supervisor aplica las mismas comprobaciones de proceso y puerto. Las solicitudes explícitas de WAB y Ollama vencen tras 90 segundos. |
 | Crear respaldo de código | Bundle Git verificado por ID de trabajo con SHA-256, guardado en `%LOCALAPPDATA%\CAPTIA\Infrastructure\Backups`. Incluye historial de la revisión en disco. |
+| Respaldar metadatos operativos | ZIP local de la biblioteca vinculada, con JSON validado, instantáneas SQLite por base y manifiesto SHA-256. Incluye la base WAB configurada o la predeterminada, si existe. |
 | Consultar registros | Estado y resultado reciente de solicitudes CONNECT del equipo. |
 
 FFmpeg se inspecciona como proceso de trabajo. Clipper y Publisher se ejecutan dentro del servidor local y Cinema Recorder captura en el navegador. Sus estados de actividad aún no proporcionan un contrato de drenaje que cubra todas las capturas en curso. Parada, reinicio, actualización y optimización remotas de motores quedan pendientes de ese contrato. La interfaz enlaza a las herramientas de actualización de Cloud desde Configuración. Los respaldos operativos de medios, credenciales, SQLite y configuraciones siguen el procedimiento de [continuidad operativa](continuous-operation.md).
+
+Las pestañas de Cinema Recorder actualizadas notifican actividad mientras graban, están en pausa o finalizan el archivo. El contador usa los reportes recientes y pierde visibilidad si una pestaña queda fuera de línea. Un cero comunicado nunca autoriza una parada.
+
+Para ensayar recuperación de los metadatos, usa una carpeta nueva. El script verifica el manifiesto y la integridad SQLite antes de entregar la copia.
+
+```powershell
+python -B .\tools\captia-local-v2\operation_backup.py restore <archivo.zip> <carpeta-nueva>
+```
+
+El ZIP no copia videos ni ficheros de credenciales. Las credenciales cifradas con DPAPI dentro de las bases requieren el usuario y la estación originales.
 
 ## Validación
 

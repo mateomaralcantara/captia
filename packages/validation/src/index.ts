@@ -14,6 +14,7 @@ export const InfrastructureReportSchema = z.object({
   workers: z.object({
     clipper: z.number().int().nonnegative(), render: z.number().int().nonnegative(),
     publisher: z.number().int().nonnegative(),
+    recorderReported: z.number().int().nonnegative().optional(),
   }).optional(),
   gpu: z.array(z.string().max(200)).max(32),
   disks: z.array(z.object({

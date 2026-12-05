@@ -12,7 +12,11 @@ const endpoint = "/api/infrastructure";
 const commands = [
   ["inspect", "Medir estado y detectar duplicados"],
   ["start_supervisor", "Iniciar supervisor y servicios configurados"],
+  ["start_local", "Iniciar CAPTIA LOCAL"],
+  ["start_wab", "Iniciar WAB"],
+  ["start_ollama", "Iniciar Ollama"],
   ["backup_code", "Crear respaldo de código"],
+  ["backup_metadata", "Respaldar metadatos operativos"],
 ] as const;
 
 const labels: Record<string, string> = {
@@ -111,7 +115,7 @@ export default async function InfrastructurePage({ searchParams }: {
           <p>Trabajos locales activos o pendientes {report.workers
             ? `Clipper ${report.workers.clipper} · Render ${report.workers.render} · Publisher ${report.workers.publisher}`
             : "sin datos del motor vinculado"}</p>
-          <p>Captura en Cinema Recorder · actividad de la pestaña sin telemetría</p>
+          <p>Grabaciones comunicadas por Cinema Recorder · {report.workers?.recorderReported ?? "sin datos"}</p>
           <ul>{report.disks.map(disk => <li key={disk.drive}>{disk.drive} {gib(disk.freeBytes)} libres de {gib(disk.totalBytes)}</li>)}</ul>
           <div className="overflow-x-auto"><table className="table">
             <thead><tr><th>Servicio</th><th>PID y actividad</th><th>Puertos</th><th>Diagnóstico</th></tr></thead>

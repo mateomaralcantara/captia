@@ -5,11 +5,15 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
+
+from operation_backup import checksum
 
 from captia_workspace import pack
 
 ENDPOINT = "/api/infrastructure"
 ROOT = Path(__file__).resolve().parent
+SERVICE_STARTS = {"start_local": "local", "start_wab": "wab", "start_ollama": "ollama"}
 
 
 def execute(request, job_id, run, production=None):
@@ -22,7 +26,10 @@ def execute(request, job_id, run, production=None):
     ):
         return pack(422, {"error": "Solicitud inválida"})
     command = data["command"]
-    if command not in ("inspect", "start_supervisor", "backup_code"):
+    if not isinstance(command, str) or (
+        command not in ("inspect", "start_supervisor", "backup_code", "backup_metadata")
+        and command not in SERVICE_STARTS
+    ):
         return pack(422, {"error": "Comando fuera de la lista permitida"})
     if os.name != "nt":
         return pack(501, {"error": "Infraestructura disponible en Windows"})
@@ -42,15 +49,34 @@ def execute(request, job_id, run, production=None):
         return pack(200, snapshot)
     if os.environ.get("CAPTIA_INFRASTRUCTURE_CONTROL") != "1":
         return pack(403, {"error": "Habilita el control de infraestructura en la instalación local"})
-    if command == "start_supervisor":
+    if command == "start_supervisor" or command in SERVICE_STARTS:
         run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
              "$ErrorActionPreference='Stop'; $t=Get-ScheduledTask -TaskName 'CAPTIA Infrastructure' "
              "-TaskPath '\\'; if($t.State -eq 'Ready'){Start-ScheduledTask -InputObject $t}"
              " elseif($t.State -ne 'Running'){throw 'Supervisor disabled'}"], 15)
-        return pack(200, {"message": "Windows aceptó el arranque o la tarea ya está en ejecución."})
+        if command in ("start_wab", "start_ollama"):
+            requests = Path(os.environ["LOCALAPPDATA"]) / "CAPTIA" / "Infrastructure" / "Requests"
+            requests.mkdir(parents=True, exist_ok=True)
+            (requests / SERVICE_STARTS[command]).touch()
+        return pack(200, {"message": "Solicitud de arranque entregada al supervisor. Mide el equipo para confirmar el servicio."})
 
     directory = Path(os.environ["LOCALAPPDATA"]) / "CAPTIA" / "Infrastructure" / "Backups"
     directory.mkdir(parents=True, exist_ok=True)
+    if command == "backup_metadata":
+        if production is None or production.local_library is None:
+            return pack(409, {"error": "Vincula una biblioteca antes de respaldar sus metadatos."})
+        production.verify_binding()
+        name = f"captia-metadata-{job_id}.zip"
+        archive = directory / name
+        arguments = [sys.executable, "-B", str(ROOT / "operation_backup.py"), "backup",
+                     str(production.local_library), str(archive)]
+        default_wab = Path(os.environ["LOCALAPPDATA"]) / "CAPTIA" / "WAB" / "wab3" / "sessions.sqlite3"
+        wab = Path(os.environ.get("WAB_DATABASE") or default_wab)
+        if wab.is_file():
+            arguments.extend(("--wab", str(wab)))
+        if not archive.is_file():
+            run(arguments, 120)
+        return pack(200, {"bundle": name, "sha256": checksum(archive)})
     name = f"captia-{job_id}.bundle"
     bundle = directory / name
     git = ["git", "-C", str(ROOT)]

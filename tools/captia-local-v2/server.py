@@ -2,6 +2,9 @@
 import json, os, shutil, subprocess, threading, time, uuid, secrets, mimetypes, re
 import socket
 from datetime import datetime, timezone
+from recording_activity import RecordingActivity
+
+RECORDING_ACTIVITY = RecordingActivity()
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlsplit, unquote
@@ -411,7 +414,8 @@ class Handler(BaseHTTPRequestHandler):
                 with PUBLISHER.conn() as db:
                     publisher = db.execute("select count(*) from tasks where status in ('scheduled','uploading')").fetchone()[0]
                     publisher += db.execute("select count(*) from campaigns where status in ('queued','preparing')").fetchone()[0]
-                self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher})
+                self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher,
+                                 'recorderReported': RECORDING_ACTIVITY.count()})
             elif p=='/api/social-hub/accounts': self.reply(200,{'accounts':PUBLISHER.social_accounts()})
             elif p=='/clipper-pro':
                 b=(ROOT/'clipper-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -499,7 +503,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception: path.unlink(missing_ok=True); raise
             else:
                 d=self.body()
-                if p.startswith('/api/clip-library/'): result=library_action(p.rsplit('/',1)[-1],d)
+                if p=='/api/recorder/activity': result=RECORDING_ACTIVITY.update(d)
+                elif p.startswith('/api/clip-library/'): result=library_action(p.rsplit('/',1)[-1],d)
                 elif p=='/api/lab/run': result=lab_create(d)
                 elif p=='/api/lab/cancel':
                     with LOCK:

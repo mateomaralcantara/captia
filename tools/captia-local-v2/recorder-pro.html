@@ -289,6 +289,31 @@ function wabLoadError(file){
     retry.disabled=false;
     retry.onclick=()=>location.reload();
 }
+// The engine only counts tabs with a current heartbeat. A recording keeps working offline.
+if (typeof crypto.randomUUID === 'function') {
+    const recorderSession = crypto.randomUUID();
+    let recorderSequence = 0;
+    let lastReported;
+    async function reportRecordingActivity() {
+        const isRecording = Boolean(rec && rec.state !== 'inactive') ||
+            $('recstate').textContent === 'FINALIZANDO';
+        if (!token || (!isRecording && lastReported !== true)) return;
+        const sequence = ++recorderSequence;
+        if (isRecording) lastReported = true;
+        try {
+            const response = await fetch('/api/recorder/activity', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'X-Captia-Token': token},
+                body: JSON.stringify({session: recorderSession, sequence, active: isRecording}),
+            });
+            if (response.ok && sequence === recorderSequence) lastReported = isRecording;
+        } catch {
+            // The next heartbeat retries while recording continues.
+        }
+    }
+    new MutationObserver(reportRecordingActivity).observe($('recstate'), {childList: true, characterData: true, subtree: true});
+    setInterval(reportRecordingActivity, 20_000);
+}
 </script>
 <script src="/wab-assets/cinema-mixer.js" onerror="wabLoadError('cinema-mixer.js')"></script>
 <script src="/wab-assets/rtc.js" onerror="wabLoadError('rtc.js')"></script>

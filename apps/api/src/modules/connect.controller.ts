@@ -35,7 +35,9 @@ function workspaceSummary(endpoint: string | undefined, result: Record<string, u
 }
 
 const infrastructureEndpoint = "/api/infrastructure";
-const infrastructureCommands = new Set(["inspect", "start_supervisor", "backup_code"]);
+const infrastructureCommands = new Set([
+  "inspect", "start_supervisor", "start_local", "start_wab", "start_ollama", "backup_code", "backup_metadata",
+]);
 
 function jobInput(body: Record<string, unknown>) {
   const { operation, source, start, end, seconds, prompt } = body;
@@ -254,8 +256,9 @@ export class ConnectController {
         await db.query(`with expired as (
           update captia_connect.jobs set status = 'failed',
             result = jsonb_build_object('message', 'Solicitud de infraestructura vencida.', 'finished_at', now())
-          where device_id = $1 and status = 'queued' and operation = 'workspace' and input->>'endpoint' = $2
-            and created_at < now() - interval '2 minutes'
+          where device_id = $1 and status = 'queued' and operation = 'workspace'
+            and ((input->>'endpoint' = $2 and created_at < now() - interval '2 minutes')
+              or (input->>'endpoint' = '/api/recorder/activity' and created_at < now() - interval '30 seconds'))
           returning id
         ) select core.write_audit($3, 'connect.job.expired', 'connect_job', id, '{}'::jsonb, 'system') from expired`,
         [device, infrastructureEndpoint, rows[0].organization_id]);

@@ -16,5 +16,6 @@ $Options = @{
     EnableOllama = [bool]$Config.EnableOllama
     ConnectArguments = [string[]]$Config.ConnectArguments
     StopFile = Join-Path $State 'stop-supervisor'
+    RequestDirectory = Join-Path $State 'Requests'
 }
 & (Join-Path $PSScriptRoot 'SUPERVISAR-CAPTIA.ps1') @Options | Out-Null

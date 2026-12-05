@@ -220,10 +220,14 @@ integration: try {
     await page.locator('#disk').uncheck();
     await page.locator('#start').click();
     await page.waitForFunction(() => rec?.state === 'recording' && document.querySelector('#isoStatus').textContent.startsWith('2 '));
+    if (useLocal) await page.waitForFunction(async () =>
+        (await (await fetch('/api/operation-workers')).json()).recorderReported === 1);
     assert.deepEqual(await page.evaluate(() => [rec.stream.getVideoTracks().length, rec.stream.getAudioTracks().length]), [1, 1]);
     await delay(1200);
     await page.locator('#stop').click();
     await page.waitForFunction(() => recorded?.size > 0 && document.querySelectorAll('#isoFiles button').length === 2);
+    if (useLocal) await page.waitForFunction(async () =>
+        (await (await fetch('/api/operation-workers')).json()).recorderReported === 0);
     for (const button of await page.locator('#isoFiles button').all()) {
         const downloaded = page.waitForEvent('download');
         await button.click();

@@ -1,6 +1,7 @@
 param(
     [switch]$Report,
     [string]$StopFile,
+    [string]$RequestDirectory,
     [switch]$StartMissing,
     [switch]$Watch,
     [switch]$EnableWab,
@@ -24,6 +25,12 @@ function Get-EnvironmentPort($Name, $Default) {
         throw "Puerto inválido en $Name."
     }
     return $Port
+}
+
+function Test-StartRequest($Service) {
+    if (!$RequestDirectory) { return $false }
+    $Request = Get-Item -LiteralPath (Join-Path $RequestDirectory $Service) -ErrorAction SilentlyContinue
+    return ($Request -and !$Request.PSIsContainer -and $Request.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddSeconds(-90))
 }
 
 function Start-MissingService($Name, $Executable, $Arguments) {
@@ -128,10 +135,10 @@ try {
             ($Listeners | Where-Object { $_.LocalPort -eq $LocalPort -and $_.OwningProcess -in $Local.ProcessId })) {
             Start-MissingService Connect $Python '-B -u supervised_connect.py'
         }
-        if ($EnableWab -and !$Wab -and $WabPort -notin $Listeners.LocalPort -and $LanPort -notin $Listeners.LocalPort) {
+        if (($EnableWab -or (Test-StartRequest 'wab')) -and !$Wab -and $WabPort -notin $Listeners.LocalPort -and $LanPort -notin $Listeners.LocalPort) {
             Start-MissingService Wab $Python '-B -c "import captia_wab; captia_wab.start()"'
         }
-        if ($EnableOllama -and !$Ollama -and 11434 -notin $Listeners.LocalPort) {
+        if (($EnableOllama -or (Test-StartRequest 'ollama')) -and !$Ollama -and 11434 -notin $Listeners.LocalPort) {
             $OllamaExecutable = (Get-Command ollama.exe -ErrorAction SilentlyContinue).Source
             if ($OllamaExecutable) { Start-MissingService Ollama $OllamaExecutable 'serve' }
         }

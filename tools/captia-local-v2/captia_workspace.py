@@ -17,6 +17,7 @@ from captia_harness import NoRedirect
 READ = {"/api/state", "/api/monseo/state", "/api/lab/catalog", "/api/publisher", "/api/harness",
         "/api/clip-library", "/api/clip-library/agents"}
 WRITE = {
+    "/api/recorder/activity",
     "/api/render", "/api/clipper", "/api/idea",
     *("/api/studio/" + name for name in ("save", "export", "cancel")),
     *("/api/lab/" + name for name in ("run", "cancel")),
