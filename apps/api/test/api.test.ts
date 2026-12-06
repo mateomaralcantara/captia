@@ -79,6 +79,12 @@ test("infraestructura CONNECT exige MFA, limita comandos y reusa solicitudes por
   const expired = await call(h, "GET", `${route}/jobs/${first.body.jobId}`, { token: tA });
   assert.equal(expired.body.status, "failed");
   const fresh = await send({ ...body, data: { ...body.data, requestId: randomUUID() } });
+  const verify = await call(h, "GET", "/v1/connect/identity", { token: registered.body.secret });
+  assert.equal(verify.status, 200);
+  assert.equal(verify.body.id, registered.body.deviceId);
+  assert.equal(verify.body.name, "Windows CI");
+  assert.deepEqual(Object.keys(verify.body).sort(), ["id", "name"]);
+  assert.equal((await call(h, "GET", "/v1/connect/identity", { token: "x".repeat(43) })).status, 401);
   const assigned = await call(h, "POST", "/v1/connect/poll", { token: registered.body.secret, body: {} });
   assert.equal(assigned.body.job.id, fresh.body.jobId);
   assert.deepEqual(assigned.body.job.input.data.command, "inspect");
