@@ -89,6 +89,53 @@ test("infraestructura CONNECT exige MFA, limita comandos y reusa solicitudes por
   assert.equal((await call(h, "GET", freshResult, { token: aal1 })).body.code, "mfa_required");
   assert.equal((await call(h, "GET", freshResult, { token: tB })).status, 404);
   assert.equal((await call(h, "GET", freshResult, { token: tA })).body.result.http, 200);
+
+  const sharedAdmin = await createUser(h.db, "connect-shared-admin");
+  const sharedOrg = await call(h, "POST", "/v1/organizations", {
+    token: tSuper, body: { name: "CONNECT shared", slug: slug("connect"), addCreatorAsMember: true },
+  });
+  assert.equal(sharedOrg.status, 201);
+  const sharedRoute = `/v1/organizations/${sharedOrg.body.id}/connect`;
+  const member = await call(h, "POST", `/v1/organizations/${sharedOrg.body.id}/members`, {
+    token: tSuper, body: { email: sharedAdmin.email, roleKey: "org_admin" },
+  });
+  assert.equal(member.status, 201);
+  const sharedToken = await tokenFor(sharedAdmin);
+  const sharedDevice = await call(h, "POST", sharedRoute, {
+    token: tSuper, body: { action: "register", name: "Shared test device" },
+  });
+  assert.equal(sharedDevice.status, 201);
+  const device = sharedDevice.body.deviceId;
+  const inspect = { ...body, device, data: { ...body.data, requestId: randomUUID() } };
+  const enqueue = (token: string) => call(h, "POST", sharedRoute, { token, body: inspect });
+  assert.equal((await enqueue(sharedToken)).status, 404);
+  await h.db.query("insert into captia_connect.device_access(device_id,user_id) values ($1,$2)", [device, sharedAdmin.id]);
+  const [ownerJob, guestJob] = await Promise.all([enqueue(tSuper), enqueue(sharedToken)]);
+  assert.equal(ownerJob.status, 201);
+  assert.equal(guestJob.status, 201);
+  assert.equal(guestJob.body.jobId, ownerJob.body.jobId);
+  const assignedShared = await call(h, "POST", "/v1/connect/poll", { token: sharedDevice.body.secret, body: {} });
+  assert.equal(assignedShared.body.job.id, guestJob.body.jobId);
+  const completedShared = await call(h, "POST", "/v1/connect/poll", {
+    token: sharedDevice.body.secret,
+    body: { job: guestJob.body.jobId, progress: 100, status: "done", result: { http: 200 } },
+  });
+  assert.equal(completedShared.body.status, "done");
+  const history = await call(h, "GET", sharedRoute, { token: sharedToken });
+  assert.equal(history.status, 200);
+  assert.equal(history.body.jobs.find((entry: { id: string }) => entry.id === guestJob.body.jobId)?.command, "inspect");
+  const sharedResult = `${sharedRoute}/jobs/${guestJob.body.jobId}`;
+  assert.equal((await call(h, "GET", sharedResult, { token: sharedToken })).body.result.http, 200);
+  assert.equal((await call(h, "GET", sharedResult, { token: tB })).status, 404);
+  assert.equal((await call(h, "GET", sharedResult, {
+    token: await tokenFor(sharedAdmin, { aal: "aal1" }),
+  })).body.code, "mfa_required");
+  const revoke = (token: string) => call(h, "POST", sharedRoute, { token, body: { action: "revoke", device } });
+  assert.equal((await revoke(sharedToken)).status, 404);
+  await h.db.query("delete from captia_connect.device_access where device_id = $1 and user_id = $2", [device, sharedAdmin.id]);
+  assert.equal((await call(h, "GET", sharedResult, { token: sharedToken })).status, 404);
+  assert.equal((await revoke(tSuper)).status, 201);
+  assert.equal((await call(h, "GET", sharedResult, { token: tSuper })).status, 404);
 });
 
 describe("sistema", () => {
