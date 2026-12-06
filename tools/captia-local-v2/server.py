@@ -1,5 +1,6 @@
 """CAPTIA local operations. Python 3.10+, no mandatory pip dependencies."""
 import json, os, shutil, subprocess, threading, time, uuid, secrets, mimetypes, re
+import hashlib
 import socket
 from datetime import datetime, timezone
 from recording_activity import RecordingActivity
@@ -360,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p in ('/','/captia-prototipo.html'):
                 b=(ROOT/'captia-prototipo.html').read_bytes().replace(b'</header>',b'<a href="/monseo" style="color:#45e3cb;font-weight:700">MonSEO</a></header>',1).replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+            elif p=='/api/clipper-pro/upload':
+                self.reply(200,{'sha256':True})
             elif p=='/lab-pro':
                 b=(ROOT/'lab-pro.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/api/lab/catalog': self.reply(200,LAB.catalog())
@@ -492,6 +495,10 @@ class Handler(BaseHTTPRequestHandler):
                     path=CB.external_path('Videos/'+id+suffix)
                     if shutil.disk_usage(path.parent).free<n+2*1024**3: raise ValueError('Espacio insuficiente en E:')
                 else: path=MEDIA/(id+suffix)
+                expected=self.headers.get('X-Captia-SHA256') if external else None
+                if expected is not None and not re.fullmatch(r'[0-9a-f]{64}',expected):
+                    raise ValueError('SHA-256 de transferencia inválido')
+                digest=hashlib.sha256() if expected else None
                 try:
                     with path.open('wb') as f:
                         left=n
@@ -499,7 +506,12 @@ class Handler(BaseHTTPRequestHandler):
                             chunk=self.rfile.read(min(left,1024*1024))
                             if not chunk: raise ValueError('Carga incompleta')
                             f.write(chunk); left-=len(chunk)
-                    info=probe(path); result=add('media',{'id':id,'file':('Videos/'+path.name) if external else path.name,'storage':'clipper' if external else 'local','name':name,'kind':'original','created':now(),'size':n,**info})
+                            if digest: digest.update(chunk)
+                    if digest and not secrets.compare_digest(digest.hexdigest(),expected):
+                        raise ValueError('El video recibido no coincide con su SHA-256')
+                    info=probe(path)
+                    if digest: info['sha256']=digest.hexdigest()
+                    result=add('media',{'id':id,'file':('Videos/'+path.name) if external else path.name,'storage':'clipper' if external else 'local','name':name,'kind':'original','created':now(),'size':n,**info})
                 except Exception: path.unlink(missing_ok=True); raise
             else:
                 d=self.body()

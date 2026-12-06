@@ -1,6 +1,7 @@
 """Real CONNECT production engine contracts using disposable media and SQLite."""
 from base64 import b64decode, b64encode
 from gzip import decompress
+from hashlib import sha256
 import json
 from contextlib import closing
 import os
@@ -14,7 +15,7 @@ import unittest
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from captia_workspace import ProductionWorkspace
+from captia_workspace import CLIPPER_BLOCK_LIMIT, ProductionWorkspace
 from captia_publisher import stamp, now
 
 
@@ -163,6 +164,62 @@ class WorkspaceTests(unittest.TestCase):
         stored = (self.root / "production" / item["file"]).read_bytes()
         self.assertEqual(b64decode(returned["bytes"]), stored[30:48030])
         self.assertEqual(returned["type"], "video/mp4")
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg requerido")
+    def test_clipper_transfer_verifies_original_and_prepares_publisher_drafts(self):
+        source = self.root / "clipper.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=20",
+                        "-t", "25", "-c:v", "libx264", str(source)], check=True, timeout=30)
+        padding = 5 * 1024 * 1024
+        payload = source.read_bytes() + (padding + 8).to_bytes(4, "big") + b"free" + bytes(padding)
+        self.engine.start(lambda: None)
+        code, rejected = self.engine.request("/api/clipper-pro/upload", "POST",
+            {"filename": source.name, "size": len(payload), "sha256": "0" * 64}, upload=iter([payload]))
+        self.assertEqual(code, 400)
+        self.assertIn("SHA-256", rejected["error"])
+        self.assertEqual(self.call("/api/state")["media"], [])
+        transfer = str(uuid4())
+        for offset in range(0, len(payload), CLIPPER_BLOCK_LIMIT):
+            block = payload[offset:offset + CLIPPER_BLOCK_LIMIT]
+            chunk = dict(target="/api/clipper-pro/upload", transfer=transfer, filename="clipper.mp4",
+                         total=len(payload), offset=offset, block=b64encode(block).decode())
+            if offset == 0:
+                self.call("/api/transfer", {**chunk, "sha256": "0" * 64}, expected=422)
+            result = self.call("/api/transfer", {**chunk, "sha256": sha256(block).hexdigest()})
+            if offset + len(block) < len(payload):
+                self.assertEqual(result["received"], offset + len(block))
+        item = result["result"]
+        self.assertEqual(item["storage"], "clipper")
+        self.assertEqual(item["sha256"], sha256(payload).hexdigest())
+        self.assertEqual((self.root / "production" / item["file"]).read_bytes(), payload)
+        self.assertEqual(len(self.call("/api/state")["media"]), 1)
+        response = self.call("/api/asset_read", {"id": item["id"], "kind": "media", "start": 10}, expected=206)
+        self.assertEqual(b64decode(response["bytes"]), payload[10:48010])
+
+        jobs = self.call("/api/clipper", {"source": item["id"], "seconds": 5, "format": "1:1"})["result"]
+        self.assertEqual(len(jobs), 5)
+        for _ in range(120):
+            outputs = [job["output"] for job in self.call("/api/state")["jobs"] if job["status"] == "done"]
+            if len(outputs) == 5:
+                break
+            time.sleep(0.5)
+        self.assertEqual(len(outputs), 5)
+        for output in outputs:
+            asset = self.call("/api/asset_read", {"id": output, "kind": "media", "start": 0}, expected=206)
+            self.assertEqual(asset["type"], "video/mp4")
+        self.call("/api/publisher/account", {"platform": "instagram", "remote_id": "test", "name": "Test"})
+        account = self.call("/api/publisher")["accounts"][0]["id"]
+        campaign = self.call("/api/publisher/campaign", {
+            "media": outputs, "accounts": [account], "frequency": 1, "start": stamp(now()),
+            "rights": True, "kids": False, "synthetic": False, "privacy": "private", "strategy": "all",
+        })["result"]["id"]
+        for _ in range(40):
+            tasks = [task for task in self.call("/api/publisher")["tasks"] if task["campaign"] == campaign]
+            if len(tasks) == 5:
+                break
+            time.sleep(0.5)
+        self.assertEqual({task["media"] for task in tasks}, set(outputs))
+        self.assertTrue(all(task["status"] == "draft" and task["remote_id"] is None for task in tasks))
 
 
 if __name__ == "__main__":

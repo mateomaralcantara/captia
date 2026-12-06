@@ -1,5 +1,6 @@
 """Private CAPTIA production engine for a CONNECT credential."""
 import gzip
+import hashlib
 import hmac
 import json
 import os
@@ -9,7 +10,9 @@ import sys
 import threading
 import time
 from base64 import b64decode, b64encode
+from concurrent.futures import ThreadPoolExecutor
 import re
+import shutil
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler
 from captia_harness import NoRedirect
@@ -32,6 +35,9 @@ WRITE = {
 }
 LIMIT = 4 * 1024 * 1024
 TRANSFER_LIMIT = 8 * 1024 * 1024
+CLIPPER_UPLOAD = "/api/clipper-pro/upload"
+CLIPPER_TRANSFER_LIMIT = 2 * 1024 ** 3
+CLIPPER_BLOCK_LIMIT = 2 * 1024 ** 2
 UPLOAD = {"/api/recorder/import", "/api/studio/asset", "/api/clipper-pro/branding",
           "/api/upload", "/api/clipper-pro/upload"}
 
@@ -126,10 +132,12 @@ class ProductionWorkspace:
         if upload is not None:
             from urllib.parse import quote
             headers.update({"Content-Type": "application/octet-stream", "X-Filename": quote(data["filename"])})
+            if "sha256" in data:
+                headers.update({"Content-Length": str(data["size"]), "X-Captia-SHA256": data["sha256"]})
         request = Request(self.origin + path, method=method, headers=headers,
                           data=None if method == "GET" else upload if upload is not None else json.dumps(data).encode())
         try:
-            response = self.opener.open(request, timeout=15)
+            response = self.opener.open(request, timeout=120 if "X-Captia-SHA256" in headers else 15)
         except HTTPError as error:
             response = error
         with response:
@@ -141,23 +149,45 @@ class ProductionWorkspace:
     def upload(self, data, heartbeat):
         target, transfer = data.get("target"), data.get("transfer")
         filename, total, offset = data.get("filename"), data.get("total"), data.get("offset")
+        clipper = target == CLIPPER_UPLOAD
         if target not in UPLOAD or not isinstance(transfer, str) or not re.fullmatch(r"[0-9a-f-]{36}", transfer):
             return pack(422, {"error": "Destino de transferencia inválido"})
-        if (type(total) is not int or not 0 < total <= TRANSFER_LIMIT or type(offset) is not int
+        limit = CLIPPER_TRANSFER_LIMIT if clipper else TRANSFER_LIMIT
+        if (type(total) is not int or not 0 < total <= limit or type(offset) is not int
                 or not isinstance(filename, str) or not 0 < len(filename) <= 180
                 or any(c in filename for c in "/\\\r\n")):
             return pack(422, {"error": "Archivo o rango inválido"})
-        staged = self.workspace / "staging"
+        try:
+            block = b64decode(data.get("block") or "", validate=True)
+        except (ValueError, TypeError):
+            return pack(422, {"error": "Fragmento inválido"})
+        if clipper:
+            expected = data.get("sha256")
+            if (not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)
+                    or not hmac.compare_digest(hashlib.sha256(block).hexdigest(), expected)):
+                return pack(422, {"error": "El fragmento no coincide con su SHA-256"})
+        if clipper and offset == 0:
+            self.start(heartbeat)
+            try:
+                status, capability = self.request(target, "GET", None)
+            except (OSError, ValueError):
+                status, capability = 503, {}
+            if status != 200 or capability.get("sha256") is not True:
+                return pack(503, {"error": "CAPTIA LOCAL requiere la compatibilidad SHA-256 de Clipper para importar desde Cloud"})
+        staged = self.workspace / ("clipper-staging" if clipper else "staging")
         staged.mkdir(exist_ok=True)
         partial = staged / transfer
         for old in staged.iterdir():
             if old.is_file() and time.time() - old.stat().st_mtime > 3600:
                 old.unlink(missing_ok=True)
-        if not partial.exists() and sum(f.stat().st_size for f in staged.iterdir()) >= 64 * 1024 * 1024:
+        staged_bytes = sum(f.stat().st_size for f in staged.iterdir())
+        quota_exceeded = (staged_bytes + len(block) > CLIPPER_TRANSFER_LIMIT if clipper else
+                          not partial.exists() and staged_bytes >= 64 * 1024 * 1024)
+        if quota_exceeded or shutil.disk_usage(staged).free < len(block):
             return pack(413, {"error": "Espacio de transferencias temporales agotado"})
-        block = b64decode(data.get("block") or "", validate=True)
         current = partial.stat().st_size if partial.exists() else 0
-        if current != offset or not 0 < len(block) <= 42000 or current + len(block) > total:
+        block_limit = CLIPPER_BLOCK_LIMIT if clipper else 42000
+        if current != offset or not 0 < len(block) <= block_limit or current + len(block) > total:
             return pack(409, {"error": "La transferencia quedó fuera de secuencia"})
         with partial.open("ab") as output:
             output.write(block)
@@ -166,7 +196,29 @@ class ProductionWorkspace:
         try:
             self.start(heartbeat)
             heartbeat()
-            code, result = self.request(target, "POST", {"filename": filename}, upload=partial.read_bytes())
+            if clipper:
+                with partial.open("rb") as source:
+                    digest = hashlib.sha256()
+                    for piece in iter(lambda: source.read(1024 * 1024), b""):
+                        heartbeat()
+                        digest.update(piece)
+                    source.seek(0)
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        completion = executor.submit(self.request, target, "POST",
+                            {"filename": filename, "size": total, "sha256": digest.hexdigest()}, upload=source)
+                        while True:
+                            try:
+                                code, result = completion.result(timeout=5)
+                                break
+                            except TimeoutError:
+                                if completion.done():
+                                    code, result = completion.result()
+                                    break
+                                heartbeat()
+                    if code == 200 and result.get("result", {}).get("sha256") != digest.hexdigest():
+                        return pack(502, {"error": "CAPTIA LOCAL no confirmó la integridad del video"})
+            else:
+                code, result = self.request(target, "POST", {"filename": filename}, upload=partial.read_bytes())
             return pack(code, result)
         finally:
             partial.unlink(missing_ok=True)

@@ -46,6 +46,22 @@ class PublisherCampaignTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT status FROM tasks WHERE id='pending-1'").fetchone()[0], "scheduled")
             self.assertEqual(db.execute("SELECT status FROM campaigns WHERE id=?", (self.campaign,)).fetchone()[0], "paused")
         self.publisher.action("resume", {"id": self.campaign})
+        self.assertTrue(self.publisher.tick())
+        self.assertEqual(sent, ["pending-1"])
+
+    def test_remote_id_prevents_automatic_upload_after_resume(self):
+        sent = []
+        self.publisher.dispatch = lambda task: sent.append(task["id"])
+        with self.publisher.conn() as db:
+            db.execute("UPDATE tasks SET remote_id='fixture-video' WHERE id='pending-1'")
+        self.publisher.action("pause", {"id": self.campaign})
+        self.publisher.action("resume", {"id": self.campaign})
+        self.assertFalse(self.publisher.tick())
+        self.assertEqual(sent, [])
+        self.publisher.recover()
+        with self.publisher.conn() as db:
+            row = db.execute("SELECT status,remote_id FROM tasks WHERE id='pending-1'").fetchone()
+            self.assertEqual(tuple(row), ("review", "fixture-video"))
 
     def test_edit_pending_and_reject_completed_or_stale_revision(self):
         self.publisher.action("edit", {"id": "pending-1", "title": "New", "description": "Updated", "tags": ["tag"], "revision": 0})

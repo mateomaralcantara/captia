@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
     def recover(self):
         with self.conn() as c:
             c.execute("UPDATE tasks SET status='review',error='Ejecución interrumpida; verifica en la plataforma antes de repetir' WHERE status='uploading'")
+            c.execute("""
+                UPDATE tasks SET status='review',error='Identificador remoto registrado; verifica en la plataforma'
+                WHERE status IN ('draft','scheduled','manual_ready') AND NULLIF(TRIM(remote_id),'') IS NOT NULL
+            """)
             c.execute("UPDATE campaigns SET status='error',error='Preparación interrumpida; crea una campaña nueva' WHERE status='preparing'")
     def account(self,platform,remote,name,secret=None):
         if platform not in PLATFORMS or not remote.strip() or not name.strip(): raise ValueError('Cuenta inválida')
@@ -158,7 +162,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             cfg=json.loads(cam['config']); cfg['start']=stamp(max(now()+timedelta(minutes=5),date(cfg['start'])))
             cid=ident(); name=(str(d.get('name') or cam['name']+' (copy)').strip() or 'Campaign (copy)')[:120]
             c.execute('INSERT INTO campaigns(id,name,config,status,created,error) VALUES(?,?,?,?,?,NULL)',(cid,name,json.dumps(cfg),'draft',stamp()))
-            rows=c.execute("SELECT * FROM tasks WHERE campaign=? AND status IN ('draft','scheduled','manual_ready') ORDER BY COALESCE(due,'')",(cam['id'],)).fetchall()
+            rows=c.execute("SELECT * FROM tasks WHERE campaign=? AND status IN ('draft','scheduled','manual_ready') AND NULLIF(TRIM(remote_id),'') IS NULL ORDER BY COALESCE(due,'')",(cam['id'],)).fetchall()
             for row in rows: c.execute('INSERT INTO tasks(id,campaign,account,media,fingerprint,title,description,tags,status) VALUES(?,?,?,?,?,?,?,?,\'draft\')',(ident(),cid,row['account'],row['media'],row['fingerprint'],row['title'],row['description'],row['tags']))
             self._history(c,cid,'operator',{'duplicated_from':cam['id'],'pending_tasks_copied_as_drafts':len(rows)})
         return {'id':cid,'drafts':len(rows)}
@@ -193,7 +197,9 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         with self.conn() as c:
             for aid in cfg['accounts']:
                 if not c.execute('SELECT 1 FROM accounts WHERE id=? AND enabled=1',(aid,)).fetchone(): raise ValueError('Cuenta no disponible')
-            c.execute('INSERT INTO campaigns VALUES(?,?,?,?,?,NULL)',(cid,name,json.dumps(cfg),'queued',stamp())); self.audit(c,'Campaña en preparación: '+name)
+            c.execute('INSERT INTO campaigns(id,name,config,status,created,error) VALUES(?,?,?,?,?,NULL)',
+                      (cid,name,json.dumps(cfg),'queued',stamp()))
+            self.audit(c,'Campaña en preparación: '+name)
         return {'id':cid}
     def editorial(self,m,ai):
         title=str(m.get('title') or Path(m['name']).stem)[:100]; desc=title; tags=[]
@@ -256,6 +262,8 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         return service
     def dispatch(self,t):
         with self.conn() as c:
+            if c.execute("SELECT 1 FROM tasks WHERE id=? AND NULLIF(TRIM(remote_id),'') IS NOT NULL",(t['id'],)).fetchone():
+                raise RuntimeError('La tarea ya tiene identificador remoto; requiere verificación')
             a=c.execute('SELECT * FROM accounts WHERE id=?',(t['account'],)).fetchone(); cfg=json.loads(c.execute('SELECT config FROM campaigns WHERE id=?',(t['campaign'],)).fetchone()[0])
         if not a or not a['enabled']: raise RuntimeError('Cuenta deshabilitada')
         m=self.lookup('media',t['media']); path=self.media_path(m); h=hashlib.sha256()
@@ -286,7 +294,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         # Called by existing sequential CAPTIA worker; never starts Android or another model process.
         with self.conn() as c:
             c.execute('BEGIN IMMEDIATE')
-            t=c.execute("SELECT t.* FROM tasks t JOIN campaigns p ON p.id=t.campaign WHERE t.status='scheduled' AND p.status='approved' AND t.due<=? ORDER BY t.due LIMIT 1",(stamp(),)).fetchone()
+            t=c.execute("SELECT t.* FROM tasks t JOIN campaigns p ON p.id=t.campaign WHERE t.status='scheduled' AND p.status='approved' AND NULLIF(TRIM(t.remote_id),'') IS NULL AND t.due<=? ORDER BY t.due LIMIT 1",(stamp(),)).fetchone()
             cam=None; metric=None
             if t: c.execute("UPDATE tasks SET status='uploading' WHERE id=?",(t['id'],))
             else:

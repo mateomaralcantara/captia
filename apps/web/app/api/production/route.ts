@@ -12,10 +12,17 @@ export async function POST(request: Request) {
       !request.headers.get("content-type")?.startsWith("application/json")) {
     return errorResponse("Origen de solicitud inválido.", 403);
   }
+  const maxClipperRequest = 3 * 1024 ** 2;
+  if (Number(request.headers.get("content-length")) > maxClipperRequest) {
+    return errorResponse("Solicitud demasiado grande.", 413);
+  }
   const raw = await request.text();
-  if (raw.length > 62000) return errorResponse("Solicitud demasiado grande.", 413);
+  if (Buffer.byteLength(raw) > maxClipperRequest) return errorResponse("Solicitud demasiado grande.", 413);
   try {
     const { org, device, endpoint, method, data, job } = JSON.parse(raw);
+    const clipperTransfer = !job && endpoint === "/api/transfer" && method === "POST" &&
+      data?.target === "/api/clipper-pro/upload";
+    if (!clipperTransfer && Buffer.byteLength(raw) > 62000) return errorResponse("Solicitud demasiado grande.", 413);
     if (typeof org !== "string" || typeof device !== "string" || !identifier.test(org) || !identifier.test(device)) {
       return errorResponse("Selecciona una organización y un equipo autorizado.", 422);
     }

@@ -42,6 +42,13 @@ export async function createApp(config: AppConfig, options: { logger?: boolean }
   });
   app.set("trust proxy", config.trustProxyHops);
   app.disable("x-powered-by");
+  // A 2 MiB Clipper fragment expands to under 3 MiB in base64 JSON.
+  app.useBodyParser("json", {
+    limit: "3mb",
+    type: (request: IncomingMessage) => request.method === "POST" &&
+      /^\/v1\/organizations\/[0-9a-f-]{36}\/connect(?:\?|$)/i.test(request.url ?? "") &&
+      request.headers["content-type"] === "application/vnd.captia.clipper-transfer+json",
+  });
   app.useBodyParser("json", { limit: "100kb" });
   app.use(securityHeaders);
   app.enableCors({

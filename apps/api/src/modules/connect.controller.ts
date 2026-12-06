@@ -218,6 +218,14 @@ export class ConnectController {
   @Post("organizations/:org/connect")
   async command(@Req() req: AuthedRequest, @Param("org") org: string, @Body() body: Record<string, unknown>) {
     if (!body) throw new ProblemError("validation_failed");
+    if (req.headers["content-type"] === "application/vnd.captia.clipper-transfer+json") {
+      const data = body.data as { target?: string; block?: string } | undefined;
+      if (body.action !== "enqueue" || body.operation !== "workspace" || body.endpoint !== "/api/transfer" ||
+          body.method !== "POST" || data?.target !== "/api/clipper-pro/upload" ||
+          typeof data.block !== "string" || data.block.length > 4 * Math.ceil(2 * 1024 ** 2 / 3)) {
+        throw new ProblemError("validation_failed");
+      }
+    }
     switch (body.action) {
       case "register": {
         if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 80) {
@@ -259,6 +267,8 @@ export class ConnectController {
       await db.query("update captia_connect.devices set last_seen = now() where id = $1", [device]);
       await db.query(`update captia_connect.jobs
         set status = case when status = 'cancelling' then 'cancelled' else 'failed' end,
+            input = case when operation = 'workspace' and input->>'endpoint' = '/api/transfer'
+              and input->'data'->>'target' = '/api/clipper-pro/upload' then input #- '{data,block}' else input end,
             result = jsonb_build_object('message', 'Se perdió la conexión con el equipo.',
               'started_at', result->'started_at', 'finished_at', lease_until), lease_until = null
         where device_id = $1 and status in ('running', 'cancelling') and lease_until < now()`, [device]);
@@ -274,6 +284,9 @@ export class ConnectController {
         }
         const { rows: updated } = await db.query(`update captia_connect.jobs set
           status = case when $3::text is null then status when status = 'cancelling' then 'cancelled' else $3 end,
+          input = case when $3::text is not null and operation = 'workspace'
+            and input->>'endpoint' = '/api/transfer' and input->'data'->>'target' = '/api/clipper-pro/upload'
+            then input #- '{data,block}' else input end,
           progress = case when status = 'cancelling' then progress else greatest(progress, $4) end,
           result = case when $3::text is null then result else
             (case when status = 'cancelling' then '{}'::jsonb else $5::jsonb end)
@@ -289,9 +302,14 @@ export class ConnectController {
       } else {
         await db.query(`with expired as (
           update captia_connect.jobs set status = 'failed',
-            result = jsonb_build_object('message', 'Solicitud de infraestructura vencida.', 'finished_at', now())
+            result = jsonb_build_object('message',
+              case when input->>'endpoint' = '/api/transfer' then 'Transferencia vencida.'
+                else 'Solicitud de infraestructura vencida.' end, 'finished_at', now()),
+            input = case when input->>'endpoint' = '/api/transfer' then input #- '{data,block}' else input end
           where device_id = $1 and status = 'queued' and operation = 'workspace'
             and ((input->>'endpoint' = $2 and created_at < now() - interval '2 minutes')
+              or (input->>'endpoint' = '/api/transfer' and input->'data'->>'target' = '/api/clipper-pro/upload'
+                and created_at < now() - interval '2 minutes')
               or (input->>'endpoint' = '/api/recorder/activity' and created_at < now() - interval '30 seconds'))
           returning id
         ) select core.write_audit($3, 'connect.job.expired', 'connect_job', id, '{}'::jsonb, 'system') from expired`,
