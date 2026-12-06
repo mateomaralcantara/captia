@@ -3,10 +3,23 @@ import { gunzipSync } from "node:zlib";
 import { Body, Controller, Get, Headers, Inject, Param, Post, Req } from "@nestjs/common";
 import { authOf, Public, type AuthedRequest } from "../auth/auth.guard.js";
 import { ProblemError } from "../common/problem.js";
-import { DatabaseService } from "../database.service.js";
+import { DatabaseService, type Db } from "../database.service.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
+
+type ConnectListing = {
+  devices: { id: string }[];
+  jobs: { id: string; operation: string; result: Record<string, unknown> | null }[];
+};
+
+async function accessibleDeviceIds(db: Db, org: string): Promise<string[]> {
+  // The RPC enforces active membership, production.operate, MFA and explicit device sharing.
+  const { rows } = await db.query<{ devices: ConnectListing["devices"] }>(
+    "select core.production_connect($1, 'list', null, null, '{}'::jsonb)->'devices' as devices", [org]);
+  if (!Array.isArray(rows[0]?.devices)) throw new ProblemError("service_unavailable");
+  return rows[0].devices.map(({ id }) => id);
+}
 
 function identifier(value: unknown): string {
   if (typeof value !== "string" || !uuid.test(value)) throw new ProblemError("validation_failed");
@@ -97,7 +110,7 @@ export class ConnectController {
   private user(request: AuthedRequest, org: string, action: string, device?: string, job?: string,
     payload: Record<string, unknown> = {}) {
     return this.database.asUser(authOf(request), async (db) => {
-      // This RPC is backend-only. The SQL function checks the original JWT claims and ownership.
+      // The backend-only RPC authorizes the caller using the original JWT claims.
       await db.query("reset role");
       const orgId = identifier(org);
       const input = payload.input as {
@@ -107,13 +120,11 @@ export class ConnectController {
       if (infrastructure && authOf(request).aal !== "aal2") throw new ProblemError("mfa_required");
       if (action === "enqueue" && payload.operation === "workspace" &&
           (infrastructure || input?.endpoint === "/api/state" && input.method === "GET")) {
-        await db.query("select core.assert_org_permission($1, 'organization.read'), core.assert_admin_mfa()", [orgId]);
-        const { rows: owned } = await db.query(`select d.id from captia_connect.devices d
-          join core.organizations o on o.id = d.organization_id and o.status = 'active'
-          join core.organization_members m on m.organization_id = o.id and m.user_id = d.owner_id and m.status = 'active'
-          join core.role_permissions r on r.role_id = m.role_id and r.permission_key = 'production.operate'
-          where d.organization_id = $1 and d.id = $2 and d.owner_id = auth.uid() and not d.revoked for update of d`, [orgId, device]);
-        if (owned.length) {
+        const devices = await accessibleDeviceIds(db, orgId);
+        if (!device || !devices.includes(device.toLowerCase())) throw new ProblemError("not_found");
+        const { rowCount } = await db.query(`select id from captia_connect.devices
+          where organization_id = $1 and id = $2 and not revoked for update`, [orgId, device]);
+        if (rowCount) {
           if (infrastructure) {
             const { rows: existing } = await db.query(`select id, input->'data'->>'command' as command
               from captia_connect.jobs where device_id = $1 and operation = 'workspace'
@@ -132,6 +143,11 @@ export class ConnectController {
           }
         }
       }
+      if (action === "revoke") {
+        const { rowCount } = await db.query(`select id from captia_connect.devices
+          where organization_id = $1 and id = $2 and owner_id = auth.uid() and not revoked for update`, [orgId, device]);
+        if (!rowCount) throw new ProblemError("not_found");
+      }
       const { rows } = await db.query("select core.production_connect($1,$2,$3,$4,$5) as data",
         [orgId, action, device ?? null, job ?? null, payload]);
       const data = rows[0].data;
@@ -140,10 +156,10 @@ export class ConnectController {
         j.input->>'endpoint' as endpoint, j.input->>'method' as method,
         case when j.input->>'endpoint' = '/api/infrastructure' then j.input->'data'->>'command' end as command
         from captia_connect.jobs j join captia_connect.devices d on d.id = j.device_id
-        where d.organization_id = $1 and d.owner_id = auth.uid() and j.id = any($2::uuid[])`,
-      [orgId, data.jobs.map((entry: { id: string }) => entry.id)]);
+        where d.organization_id = $1 and not d.revoked and j.id = any($2::uuid[]) and d.id = any($3::uuid[])`,
+      [orgId, data.jobs.map((entry: { id: string }) => entry.id), (data as ConnectListing).devices.map(({ id }) => id)]);
       const jobs = new Map(details.map(({ id, ...detail }) => [id, detail]));
-      return { ...data, jobs: data.jobs.map((entry: { id: string; operation: string; result: Record<string, unknown> | null }) => {
+      return { ...data, jobs: (data as ConnectListing).jobs.filter(({ id }) => jobs.has(id)).map((entry) => {
         const { result, ...job } = entry;
         const { started_at, finished_at, ...summary } = result ?? {};
         const detail = jobs.get(job.id);
@@ -164,15 +180,20 @@ export class ConnectController {
     return this.database.asUser(auth, async (db) => {
       await db.query("reset role");
       await db.query("select core.assert_admin_mfa()");
+      const orgId = identifier(org);
+      const jobId = identifier(job);
+      const devices = await accessibleDeviceIds(db, orgId).catch((error: unknown) => {
+        const code = (error as { code?: string })?.code;
+        if (code === "CA403" || code === "CA404") throw new ProblemError("not_found");
+        throw error;
+      });
       const { rows } = await db.query(
         `select j.id, j.device_id, j.status, j.result, j.input->>'endpoint' as endpoint from captia_connect.jobs j
            join captia_connect.devices d on d.id = j.device_id and not d.revoked
            join core.organizations o on o.id = d.organization_id and o.status = 'active'
-           join core.organization_members m on m.organization_id = o.id and m.user_id = d.owner_id and m.status = 'active'
-           join core.role_permissions r on r.role_id = m.role_id and r.permission_key = 'production.operate'
-          where o.id = $1 and d.owner_id = auth.uid() and j.id = $2 and j.operation = 'workspace'
+          where o.id = $1 and j.id = $2 and j.operation = 'workspace' and d.id = any($3::uuid[])
           for update of j`,
-        [identifier(org), identifier(job)]);
+        [orgId, jobId, devices]);
       if (!rows[0]) throw new ProblemError("not_found");
       const { id, endpoint, ...result } = rows[0];
       if (endpoint === infrastructureEndpoint && auth.aal !== "aal2") throw new ProblemError("mfa_required");

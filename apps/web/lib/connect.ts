@@ -41,10 +41,13 @@ export async function connectRequest(org: string, body?: Record<string, unknown>
   });
   if (!response.ok) {
     if (response.status === 429) throw new ConnectRateLimit(response.headers.get("retry-after"));
+    if (response.status === 404) throw new Error(job
+      ? "CAPTIA CONNECT (404): el resultado solicitado no está disponible para esta sesión."
+      : "CAPTIA CONNECT (404): el recurso solicitado no está disponible para esta sesión.");
+    if (response.status === 503) throw new Error("CAPTIA CONNECT (503): el servicio no está disponible temporalmente.");
     const problem = await response.json().catch(() => null);
     if (problem?.code === "mfa_required") throw new Error("Se requiere una sesión con MFA.");
-    if (response.status === 503 || response.status === 404) throw new Error("CAPTIA CONNECT no está disponible.");
-    throw new Error(problem?.title || "CAPTIA CONNECT no pudo completar la solicitud.");
+    throw new Error(`CAPTIA CONNECT no pudo completar la solicitud (HTTP ${response.status}).`);
   }
   return response.json();
 }
