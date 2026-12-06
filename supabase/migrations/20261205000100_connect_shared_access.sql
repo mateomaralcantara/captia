@@ -27,22 +27,26 @@ begin
       and pg_get_expr(d.adbin, d.adrelid) in ('now()', 'CURRENT_TIMESTAMP', 'transaction_timestamp()')
   ) or not exists (
     select 1 from pg_constraint where conrelid = access_table and contype = 'p'
-      and conkey @> array[device_column, user_column] and cardinality(conkey) = 2
+      and conkey = array[device_column, user_column]
   ) or not exists (
     select 1 from pg_constraint where conrelid = access_table and contype = 'f' and convalidated
       and conkey = array[device_column] and confrelid = 'captia_connect.devices'::regclass
+      and confdeltype = 'c'
       and confkey = array[(select attnum from pg_attribute where attrelid = confrelid and attname = 'id')]
   ) or not exists (
     select 1 from pg_constraint where conrelid = access_table and contype = 'f' and convalidated
-      and conkey = array[user_column] and confrelid in ('core.profiles'::regclass, 'auth.users'::regclass)
+      and conkey = array[user_column] and confrelid = 'core.profiles'::regclass
+      and confdeltype = 'c'
       and confkey = array[(select attnum from pg_attribute where attrelid = confrelid and attname = 'id')]
   ) then
     raise exception 'Unexpected captia_connect.device_access schema; inspect the existing constraints';
   end if;
+
+  if not (select relrowsecurity from pg_class where oid = access_table) then
+    alter table captia_connect.device_access enable row level security;
+  end if;
 end;
 $access_schema$;
-
-alter table captia_connect.device_access enable row level security;
 
 -- Databases with shared access already installed keep their RPC and existing policies.
 -- A fresh database gets the same authorization model using the repository RPC.
