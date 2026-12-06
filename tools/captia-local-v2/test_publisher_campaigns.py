@@ -42,10 +42,6 @@ class PublisherCampaignTests(unittest.TestCase):
         self.publisher.action("pause", {"id": self.campaign})
         self.assertFalse(self.publisher.tick())
         self.assertEqual(sent, [])
-        self.publisher.recover()
-        with self.publisher.conn() as db:
-            row = db.execute("SELECT status,remote_id FROM tasks WHERE id='pending-1'").fetchone()
-            self.assertEqual(tuple(row), ("review", "fixture-video"))
         with self.publisher.conn() as db:
             self.assertEqual(db.execute("SELECT status FROM tasks WHERE id='pending-1'").fetchone()[0], "scheduled")
             self.assertEqual(db.execute("SELECT status FROM campaigns WHERE id=?", (self.campaign,)).fetchone()[0], "paused")
@@ -62,6 +58,10 @@ class PublisherCampaignTests(unittest.TestCase):
         self.publisher.action("resume", {"id": self.campaign})
         self.assertFalse(self.publisher.tick())
         self.assertEqual(sent, [])
+        self.publisher.recover()
+        with self.publisher.conn() as db:
+            row = db.execute("SELECT status,remote_id FROM tasks WHERE id='pending-1'").fetchone()
+            self.assertEqual(tuple(row), ("review", "fixture-video"))
 
     def test_edit_pending_and_reject_completed_or_stale_revision(self):
         self.publisher.action("edit", {"id": "pending-1", "title": "New", "description": "Updated", "tags": ["tag"], "revision": 0})
