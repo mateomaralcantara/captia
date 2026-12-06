@@ -116,6 +116,10 @@ export default async function InfrastructurePage({ searchParams }: {
             ? `Clipper ${report.workers.clipper} · Render ${report.workers.render} · Publisher ${report.workers.publisher}`
             : "sin datos del motor vinculado"}</p>
           <p>Grabaciones comunicadas por Cinema Recorder · {report.workers?.recorderReported ?? "sin datos"}</p>
+          {report.workers?.campaigns && <p>Publisher · {report.workers.campaigns.approved} aprobadas ·{" "}
+            {report.workers.campaigns.draft} en borrador · {report.workers.campaigns.paused} pausadas ·{" "}
+            {report.workers.campaigns.tasksInReview} envíos en revisión ·{" "}
+            {report.workers.campaigns.harnessActive} preparaciones activas en Harness</p>}
           <ul>{report.disks.map(disk => <li key={disk.drive}>{disk.drive} {gib(disk.freeBytes)} libres de {gib(disk.totalBytes)}</li>)}</ul>
           <div className="overflow-x-auto"><table className="table">
             <thead><tr><th>Servicio</th><th>PID y actividad</th><th>Puertos</th><th>Diagnóstico</th></tr></thead>
@@ -123,8 +127,10 @@ export default async function InfrastructurePage({ searchParams }: {
               <td>{labels[service.id] ?? service.id}</td>
               <td>{service.pids.map(process => `${process.id} (${process.uptimeSeconds ?? "?"} s)`).join(", ") || "Sin proceso detectado"}</td>
               <td>{service.ports.join(", ") || "—"} · Escucha {service.listening.join(", ") || "—"}</td>
-              <td>{service.conflict ? "Puerto en conflicto" : service.id !== "ffmpeg" && service.candidates.length > 1
-                ? "Posibles duplicados" : "Sin conflicto detectado"}</td>
+              <td>{service.health === "operational" ? "OPERATIVO" : service.health === "degraded" ? "DEGRADADO"
+                : service.health === "stopped" ? "DETENIDO" : "Salud sin verificar"}
+                {service.conflict ? " · Puerto en conflicto" : service.id !== "ffmpeg" && service.candidates.length > 1
+                  ? " · Posibles duplicados" : ""}</td>
             </tr>)}</tbody>
           </table></div>
         </> : null}

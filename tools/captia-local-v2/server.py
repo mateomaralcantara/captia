@@ -360,6 +360,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p in ('/','/captia-prototipo.html'):
                 b=(ROOT/'captia-prototipo.html').read_bytes().replace(b'</header>',b'<a href="/monseo" style="color:#45e3cb;font-weight:700">MonSEO</a></header>',1).replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+            elif p=='/api/health':
+                self.reply(200, {'service': 'CAPTIA LOCAL', 'ffmpeg': bool(FFMPEG and FFPROBE)})
             elif p=='/lab-pro':
                 b=(ROOT/'lab-pro.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/api/lab/catalog': self.reply(200,LAB.catalog())
@@ -414,8 +416,15 @@ class Handler(BaseHTTPRequestHandler):
                 with PUBLISHER.conn() as db:
                     publisher = db.execute("select count(*) from tasks where status in ('scheduled','uploading')").fetchone()[0]
                     publisher += db.execute("select count(*) from campaigns where status in ('queued','preparing')").fetchone()[0]
+                    campaign_counts = dict(db.execute("select status, count(*) from campaigns group by status"))
+                    review = db.execute("select count(*) from tasks where status = 'review'").fetchone()[0]
                 self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher,
-                                 'recorderReported': RECORDING_ACTIVITY.count()})
+                                 'recorderReported': RECORDING_ACTIVITY.count(),
+                                 'campaigns': {'approved': campaign_counts.get('approved', 0),
+                                               'draft': campaign_counts.get('draft', 0),
+                                               'paused': campaign_counts.get('paused', 0),
+                                               'tasksInReview': review,
+                                               'harnessActive': HARNESS.active_campaigns()}})
             elif p=='/api/social-hub/accounts': self.reply(200,{'accounts':PUBLISHER.social_accounts()})
             elif p=='/clipper-pro':
                 b=(ROOT/'clipper-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
