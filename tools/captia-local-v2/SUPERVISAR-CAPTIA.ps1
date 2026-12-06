@@ -71,8 +71,13 @@ function Test-StartRequest($Service) {
     return ($Request -and !$Request.PSIsContainer -and $Request.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddSeconds(-90))
 }
 
+function Test-Maintenance {
+    if (!$RequestDirectory) { return $false }
+    return Test-Path -LiteralPath (Join-Path (Split-Path -Parent $RequestDirectory) 'maintenance')
+}
+
 function Start-MissingService($Name, $Executable, $Arguments) {
-    if (!$StartMissing) { return }
+    if (!$StartMissing -or (Test-Maintenance)) { return }
     if ($Started[$Name] -and !$Started[$Name].HasExited) { return }
     if ($RetryAfter[$Name] -and $RetryAfter[$Name] -gt [DateTime]::UtcNow) { return }
     $Attempts[$Name] = 1 + [int]$Attempts[$Name]
@@ -147,7 +152,7 @@ try {
         if ($Watch -and $RequestDirectory) {
             $Heartbeat = Join-Path (Split-Path -Parent $RequestDirectory) 'watchdog-heartbeat.json'
             try {
-                $Snapshot = @{ observedAt = [DateTimeOffset]::UtcNow.ToString('o'); pid = $PID; services = $Health }
+                $Snapshot = @{ observedAt = [DateTimeOffset]::UtcNow.ToString('o'); pid = $PID; services = $Health; maintenance = (Test-Maintenance) }
                 [IO.File]::WriteAllText("$Heartbeat.tmp", ($Snapshot | ConvertTo-Json -Compress))
                 if ([IO.File]::Exists($Heartbeat)) {
                     [IO.File]::Replace("$Heartbeat.tmp", $Heartbeat, $null)

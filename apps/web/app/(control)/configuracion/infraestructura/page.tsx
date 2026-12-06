@@ -116,6 +116,10 @@ export default async function InfrastructurePage({ searchParams }: {
             ? `Clipper ${report.workers.clipper} · Render ${report.workers.render} · Publisher ${report.workers.publisher}`
             : "sin datos del motor vinculado"}</p>
           <p>Grabaciones comunicadas por Cinema Recorder · {report.workers?.recorderReported ?? "sin datos"}</p>
+          {report.workers?.recorderUnconfirmed !== undefined && <p>Grabaciones sin cierre confirmado ·{" "}
+            {report.workers.recorderUnconfirmed}{report.workers.recorderLedgerUnreadable && " · Registro ilegible"} ·{" "}
+            Capturas de enlace · {report.workers.linkCaptures ?? "sin datos"} ·{" "}
+            Solicitudes activas · {report.workers.activeRequests ?? "sin datos"}</p>}
           {report.workers?.campaigns && <p>Publisher · {report.workers.campaigns.approved} aprobadas ·{" "}
             {report.workers.campaigns.draft} en borrador · {report.workers.campaigns.paused} pausadas ·{" "}
             {report.workers.campaigns.tasksInReview} envíos en revisión ·{" "}

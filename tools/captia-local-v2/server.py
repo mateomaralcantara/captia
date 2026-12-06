@@ -1,10 +1,10 @@
 """CAPTIA local operations. Python 3.10+, no mandatory pip dependencies."""
 import json, os, shutil, subprocess, threading, time, uuid, secrets, mimetypes, re
+from functools import wraps
 import socket
 from datetime import datetime, timezone
 from recording_activity import RecordingActivity
 
-RECORDING_ACTIVITY = RecordingActivity()
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlsplit, unquote
@@ -25,6 +25,7 @@ ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('CAPTIA_DATA',str(ROOT/'data'))).resolve()
 MEDIA=DATA/'media'; OUT=DATA/'exports'; CREDS=DATA/'credentials'
 for p in (MEDIA,OUT,CREDS): p.mkdir(parents=True,exist_ok=True)
+RECORDING_ACTIVITY = RecordingActivity(path=DATA/'recording-activity.json')
 DB=DATA/'state.json'; LOCK=threading.RLock(); POOL=ThreadPoolExecutor(max_workers=1)
 TOKEN=secrets.token_urlsafe(32); PORT=int(os.environ.get('CAPTIA_PORT','8766'))
 HOST=f'127.0.0.1:{PORT}'
@@ -342,6 +343,19 @@ STUDIO=Studio(CB.BASE, STATE, LOCK, save, add, update, lookup, media_path, probe
 # CAPTIA-MONSEO-0.1.0
 import captia_monseo as MONSEO
 
+def track_requests(method):
+    @wraps(method)
+    def tracked(self, *args, **kwargs):
+        with self.server.activity_lock:
+            self.server.active_requests += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            with self.server.activity_lock:
+                self.server.active_requests -= 1
+    return tracked
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,status,obj):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -413,13 +427,22 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     clipper = sum(j['status'] in ('queued', 'running') for j in STATE['clipper_jobs'])
                     render = sum(j['status'] in ('queued', 'rendering') for j in STATE['jobs'])
+                    render += sum(j['status'] in ('queued', 'rendering') for j in STATE['studio_jobs'])
+                    render += sum(j['status'] in ('queued', 'running') for j in STATE['lab_jobs'])
+                    captures = sum(j['status'] in ('capturing', 'stopping') for j in STATE['link_jobs'])
+                    legacy_posts = sum(p['status'] in ('scheduled', 'running') for p in STATE['posts'])
                 with PUBLISHER.conn() as db:
                     publisher = db.execute("select count(*) from tasks where status in ('scheduled','uploading')").fetchone()[0]
                     publisher += db.execute("select count(*) from campaigns where status in ('queued','preparing')").fetchone()[0]
                     campaign_counts = dict(db.execute("select status, count(*) from campaigns group by status"))
                     review = db.execute("select count(*) from tasks where status = 'review'").fetchone()[0]
-                self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher,
-                                 'recorderReported': RECORDING_ACTIVITY.count(),
+                recorder = RECORDING_ACTIVITY.status()
+                with self.server.activity_lock:
+                    requests = self.server.active_requests
+                self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher + legacy_posts,
+                                 'recorderReported': recorder['active'], 'recorderUnconfirmed': recorder['unconfirmed'],
+                                 'recorderLedgerUnreadable': recorder['unreadable'], 'linkCaptures': captures,
+                                 'activeRequests': requests,
                                  'campaigns': {'approved': campaign_counts.get('approved', 0),
                                                'draft': campaign_counts.get('draft', 0),
                                                'paused': campaign_counts.get('paused', 0),
@@ -442,6 +465,7 @@ class Handler(BaseHTTPRequestHandler):
             else: self.reply(404,{'error':'Ruta no encontrada'})
         except (BrokenPipeError,ConnectionResetError): pass
         except Exception as e: self.reply(400,{'error':str(e)})
+    @track_requests
     def send_media(self, path, size, content_type, download=None):
         a,b=0,size-1; status=200
         if self.headers.get('Range'):
@@ -461,6 +485,7 @@ class Handler(BaseHTTPRequestHandler):
                 chunk=f.read(min(1024*256,remaining));
                 if not chunk: break
                 self.wfile.write(chunk); remaining-=len(chunk)
+    @track_requests
     def do_POST(self):
         if not self.valid(True): return
         p=urlsplit(self.path).path
@@ -565,6 +590,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply(400,{'error':str(e)})
 
 class CaptiaHTTPServer(ThreadingHTTPServer):
+    def __init__(self, *args, **kwargs):
+        self.activity_lock = threading.Lock()
+        self.active_requests = 0
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         if os.name == 'nt':
             self.allow_reuse_address = False

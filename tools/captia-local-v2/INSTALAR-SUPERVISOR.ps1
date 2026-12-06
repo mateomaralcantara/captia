@@ -1,5 +1,6 @@
 param(
     [string[]]$ConnectArguments,
+    [string]$VerifyConnectDevice,
     [switch]$EnableWab,
     [switch]$EnableOllama
 )
@@ -13,6 +14,13 @@ try {
     if (!$OwnsInstallerMutex) { throw 'Hay otra instalación de CAPTIA en curso.' }
 $Name = 'CAPTIA Infrastructure'
 $State = Join-Path $env:LOCALAPPDATA 'CAPTIA\Infrastructure'
+if ($VerifyConnectDevice) {
+    if (!$ConnectArguments -or $env:CAPTIA_CONNECT_TOKEN -cnotmatch '^[A-Za-z0-9_-]{43}$') {
+        throw 'La adopcion verificada requiere la credencial existente y los argumentos de la estacion.'
+    }
+    & python.exe -B (Join-Path $PSScriptRoot 'captia_connect.py') @ConnectArguments --verify-device $VerifyConnectDevice
+    if ($LASTEXITCODE -ne 0) { throw 'La identidad CONNECT no pudo verificarse; se conserva la configuracion.' }
+}
 New-Item -ItemType Directory -Path $State -Force | Out-Null
 $ConfigPath = Join-Path $State 'installation.xml'
 $ExistingTask = Get-ScheduledTask -TaskName $Name -TaskPath '\' -ErrorAction SilentlyContinue

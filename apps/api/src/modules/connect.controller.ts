@@ -7,6 +7,17 @@ import { DatabaseService, type Db } from "../database.service.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
+const deviceBySecret = `select d.id, d.organization_id, d.name from captia_connect.devices d
+  join core.organizations o on o.id = d.organization_id and o.status = 'active'
+  join core.organization_members m on m.organization_id = o.id and m.user_id = d.owner_id and m.status = 'active'
+  join core.role_permissions r on r.role_id = m.role_id and r.permission_key = 'production.operate'
+  where d.secret_hash = $1 and not d.revoked`;
+
+function deviceSecret(authorization: string | undefined): string {
+  const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization ?? "")?.[1];
+  if (!token) throw new ProblemError("unauthenticated");
+  return hash(token);
+}
 
 type ConnectListing = {
   devices: { id: string }[];
@@ -228,19 +239,21 @@ export class ConnectController {
   }
 
   @Public()
+  @Get("connect/identity")
+  async identity(@Headers("authorization") authorization: string | undefined) {
+    const { rows } = await this.database.pool.query(deviceBySecret, [deviceSecret(authorization)]);
+    if (!rows[0]) throw new ProblemError("unauthenticated");
+    return { id: rows[0].id, name: rows[0].name };
+  }
+
+  @Public()
   @Post("connect/poll")
   async poll(@Headers("authorization") authorization: string | undefined, @Body() body: Record<string, unknown>) {
-    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization ?? "")?.[1];
-    if (!token) throw new ProblemError("unauthenticated");
+    const secretHash = deviceSecret(authorization);
     const db = await this.database.pool.connect();
     try {
       await db.query("begin");
-      const { rows } = await db.query(
-        `select d.id, d.organization_id from captia_connect.devices d
-          join core.organizations o on o.id = d.organization_id and o.status = 'active'
-          join core.organization_members m on m.organization_id = o.id and m.user_id = d.owner_id and m.status = 'active'
-          join core.role_permissions r on r.role_id = m.role_id and r.permission_key = 'production.operate'
-          where d.secret_hash = $1 and not d.revoked for update of d`, [hash(token)]);
+      const { rows } = await db.query(`${deviceBySecret} for update of d`, [secretHash]);
       const device = rows[0]?.id;
       if (!device) throw new ProblemError("unauthenticated");
       await db.query("update captia_connect.devices set last_seen = now() where id = $1", [device]);
