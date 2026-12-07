@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             return {'disabled':True}
         if p=='campaign': return self.create(d)
         if p=='approve': return self.approve(d)
+        if p=='intensive': return self.intensive(d)
         if p=='edit':
             title=str(d.get('title','')).strip(); description=str(d.get('description',''))
             tags=d.get('tags',[])
@@ -151,6 +152,18 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         revision=c.execute('SELECT revision FROM campaigns WHERE id=?',(campaign,)).fetchone()[0]
         c.execute('INSERT INTO campaign_history(campaign,revision,at,actor,changes) VALUES(?,?,?,?,?)',(campaign,revision,stamp(),actor,json.dumps(changes,ensure_ascii=False,sort_keys=True)))
         self.audit(c,'Campaign edit '+json.dumps(changes,ensure_ascii=False,sort_keys=True))
+    def intensive(self,d):
+        start=date(d.get('start'))
+        with self.conn() as c:
+            c.execute('BEGIN IMMEDIATE')
+            cam=c.execute('SELECT * FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
+            if not cam or cam['status']!='draft' or cam['revision']!=d.get('revision'): raise ValueError('Recarga el borrador antes de cambiar el modo')
+            cfg=json.loads(cam['config'])
+            if c.execute("SELECT 1 FROM tasks WHERE campaign=? AND (status!='draft' OR remote_id IS NOT NULL)",(cam['id'],)).fetchone(): raise ValueError('Solo borradores sin ejecución')
+            cfg.update(start=stamp(max(start,now())),schedule_mode='intensive')
+            c.execute('UPDATE campaigns SET config=? WHERE id=?',(json.dumps(cfg),cam['id']))
+            self._history(c,cam['id'],'operator',{'schedule_mode':'intensive','interval_seconds':60,'start':cfg['start']})
+        return {'saved':True}
     def edit_campaign(self,d):
         name=str(d.get('name','')).strip(); frequency=d.get('frequency'); start=date(d.get('start'))
         if not name or len(name)>120 or type(frequency) is not int or not 1<=frequency<=5: raise ValueError('Valid name, frequency (1-5), and date required')
@@ -159,7 +172,9 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             if not cam or cam['status'] not in ('approved','paused','draft'): raise ValueError('Campaign is not editable')
             if d.get('revision') is not None and cam['revision']!=d['revision']: raise ValueError('Edit conflict; reload campaign')
             if c.execute("SELECT 1 FROM tasks WHERE campaign=? AND status='uploading'",(cam['id'],)).fetchone(): raise ValueError('An active task prevents editing')
-            cfg=json.loads(cam['config']); before={'name':cam['name'],'start':cfg.get('start'),'frequency':cfg.get('frequency')}
+            cfg=json.loads(cam['config']);
+            if cfg.get('schedule_mode')=='intensive' and cam['status']!='draft': raise ValueError('No se puede cambiar el calendario intensivo aprobado')
+            before={'name':cam['name'],'start':cfg.get('start'),'frequency':cfg.get('frequency')}
             cfg.update(start=stamp(start),frequency=frequency); step=timedelta(hours=24/frequency); due=max(start,now())
             rows=c.execute("SELECT id,status FROM tasks WHERE campaign=? AND status IN ('scheduled','draft','manual_ready') ORDER BY COALESCE(due,?)",(cam['id'],stamp(start))).fetchall()
             for row in rows:
@@ -205,7 +220,8 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         for mid in media:
             m=self.lookup('media',mid)
             if not m or m.get('kind')!='clip': raise ValueError('Solo clips registrados')
-        cfg=dict(media=list(dict.fromkeys(media)),accounts=list(dict.fromkeys(accounts)),frequency=freq,start=stamp(start),kids=d['kids'],synthetic=d['synthetic'],privacy=privacy,strategy=strategy,ai=d.get('ai') is True,facebook_public=d.get('facebook_public') is True)
+        if d.get('schedule_mode','daily') not in ('daily','intensive'): raise ValueError('Modo inválido')
+        cfg=dict(schedule_mode=d.get('schedule_mode','daily'),media=list(dict.fromkeys(media)),accounts=list(dict.fromkeys(accounts)),frequency=freq,start=stamp(start),kids=d['kids'],synthetic=d['synthetic'],privacy=privacy,strategy=strategy,ai=d.get('ai') is True,facebook_public=d.get('facebook_public') is True)
         cid=ident(); name=str(d.get('name','Campaña')).strip()[:120] or 'Campaña'
         with self.conn() as c:
             for aid in cfg['accounts']:
@@ -246,10 +262,11 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         with self.conn() as c:
             c.execute('BEGIN IMMEDIATE'); cam=c.execute('SELECT * FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
             if not cam or cam['status']!='draft': raise ValueError('Campaña no disponible para aprobación')
-            cfg=json.loads(cam['config']); step=timedelta(hours=24/cfg['frequency']); start=max(date(cfg['start']),now()); last={}; scheduled=0; duplicate=0
+            cfg=json.loads(cam['config']); step=timedelta(seconds=60) if cfg.get('schedule_mode')=='intensive' else timedelta(hours=24/cfg['frequency']); start=max(date(cfg['start']),now()); last={}; scheduled=0; duplicate=0
             for t in c.execute('SELECT * FROM tasks WHERE campaign=? ORDER BY rowid',(cam['id'],)).fetchall():
                 a=c.execute('SELECT * FROM accounts WHERE id=?',(t['account'],)).fetchone()
                 if not a or not a['enabled']: raise ValueError('Cuenta deshabilitada; no se aprueba la campaña')
+                if cfg.get('schedule_mode')=='intensive' and (not a['secret'] or a['platform'] not in ('youtube','facebook') or (a['platform']=='facebook' and not cfg.get('facebook_public'))): raise ValueError('Modo intensivo requiere destinos API autorizados')
                 if a['platform']=='facebook' and cfg.get('facebook_public') is True and not a['secret']: raise ValueError('Conecta Facebook por API antes de aprobar')
                 if c.execute("SELECT 1 FROM tasks WHERE account=? AND fingerprint=? AND id<>? AND status NOT IN ('draft','cancelled','duplicate')",(t['account'],t['fingerprint'],t['id'])).fetchone():
                     c.execute("UPDATE tasks SET status='duplicate',error='Mismo archivo y cuenta ya registrados en otra tarea' WHERE id=?",(t['id'],)); duplicate+=1; continue
@@ -326,11 +343,46 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         item=items[0]; status=item['status']; metrics={**item.get('statistics',{}),'privacy':status.get('privacyStatus'),'uploadStatus':status.get('uploadStatus'),'checked':stamp()}
         ok=status.get('uploadStatus')=='processed' and status.get('privacyStatus')==cfg['privacy']
         with self.conn() as c: c.execute('UPDATE tasks SET status=?,metrics=?,error=?,finished=?,metrics_requested=0 WHERE id=?',('uploaded' if ok else 'review',json.dumps(metrics),None if ok else 'Carga registrada; procesamiento o visibilidad pendiente de confirmar',stamp(),tid)); self.audit(c,'Verificación YouTube: '+tid)
+    def _intensive_dispatch(self,t):
+        try:
+            self.dispatch(t)
+        except Exception as ex:
+            msg=str(ex)[:300] if type(ex) in (ValueError,RuntimeError) else 'Error '+type(ex).__name__+'; no se reintenta automáticamente.'
+            with self.conn() as c:
+                c.execute("UPDATE tasks SET status='review',error=?,finished=? WHERE id=?",(msg,stamp(),t['id']))
+                self.audit(c,'Operación requiere revisión: '+msg)
+
+    def intensive_tick(self):
+        # Claim at most five distinct accounts atomically; never overlap a single account.
+        with self.conn() as c:
+            c.execute('BEGIN IMMEDIATE')
+            candidates=c.execute("""SELECT t.* FROM tasks t JOIN campaigns p ON p.id=t.campaign
+                WHERE t.status='scheduled' AND p.status='approved' AND NULLIF(TRIM(t.remote_id),'') IS NULL
+                AND json_extract(p.config,'$.schedule_mode')='intensive' AND t.due<=?
+                AND NOT EXISTS (SELECT 1 FROM tasks u WHERE u.account=t.account AND u.status='uploading')
+                AND NOT EXISTS (SELECT 1 FROM tasks u WHERE u.campaign=t.campaign AND u.account=t.account AND u.status='review')
+                AND NOT EXISTS (SELECT 1 FROM tasks u WHERE u.campaign=t.campaign AND u.account=t.account AND u.finished>?)
+                ORDER BY t.due,t.rowid""",(stamp(),stamp(now()-timedelta(seconds=60)))).fetchall()
+            batch=[]; accounts=set()
+            for t in candidates:
+                if t['account'] in accounts: continue
+                if now()-date(t['due'])>timedelta(hours=2):
+                    c.execute("UPDATE tasks SET status='review',error='Horario vencido; revisión requerida',finished=? WHERE id=?",(stamp(),t['id']))
+                    accounts.add(t['account']); continue
+                c.execute("UPDATE tasks SET status='uploading' WHERE id=?",(t['id'],))
+                batch.append(t); accounts.add(t['account'])
+                if len(batch)>=5: break
+        threads=[threading.Thread(target=self._intensive_dispatch,args=(t,)) for t in batch]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join()
+        return bool(batch)
+
     def tick(self):
+        if self.intensive_tick(): return True
         # Called by existing sequential CAPTIA worker; never starts Android or another model process.
         with self.conn() as c:
             c.execute('BEGIN IMMEDIATE')
-            t=c.execute("SELECT t.* FROM tasks t JOIN campaigns p ON p.id=t.campaign WHERE t.status='scheduled' AND p.status='approved' AND NULLIF(TRIM(t.remote_id),'') IS NULL AND t.due<=? ORDER BY t.due LIMIT 1",(stamp(),)).fetchone()
+            t=c.execute("SELECT t.* FROM tasks t JOIN campaigns p ON p.id=t.campaign WHERE t.status='scheduled' AND p.status='approved' AND COALESCE(json_extract(p.config,'$.schedule_mode'),'daily')!='intensive' AND NULLIF(TRIM(t.remote_id),'') IS NULL AND t.due<=? ORDER BY t.due LIMIT 1",(stamp(),)).fetchone()
             cam=None; metric=None
             if t: c.execute("UPDATE tasks SET status='uploading' WHERE id=?",(t['id'],))
             else:
