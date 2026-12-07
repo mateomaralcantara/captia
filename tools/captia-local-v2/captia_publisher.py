@@ -5,6 +5,7 @@ from datetime import datetime, timezone, timedelta
 from contextlib import contextmanager
 from urllib.request import Request, build_opener, ProxyHandler
 from operation_environment import require_live_publication
+import facebook_reels as FB
 
 SCOPES=['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly']
 FAMILIES={'Editorial':['Títulos','Descripción','Etiquetas'], 'Estrategia':['Distribución','Calendario','Frecuencia'], 'Cuentas':['OAuth','Identidad','Permisos'], 'Calidad':['Archivo','Derechos','Duplicados'], 'Ejecución':['YouTube','Entrega manual','Recuperación'], 'Analítica':['Verificación','Métricas','Auditoría']}
@@ -62,7 +63,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         if platform not in PLATFORMS or not remote.strip() or not name.strip(): raise ValueError('Cuenta inválida')
         if platform=='youtube' and (not secret or not re.fullmatch(r'UC[\w-]{22}',remote)): raise ValueError('YouTube requiere autorización OAuth real')
         with self.conn() as c:
-            c.execute('INSERT INTO accounts(id,platform,remote_id,name,secret) VALUES(?,?,?,?,?) ON CONFLICT(platform,remote_id) DO UPDATE SET name=excluded.name,secret=excluded.secret,enabled=1',(ident(),platform,remote[:200],name[:100],secret))
+            c.execute('INSERT INTO accounts(id,platform,remote_id,name,secret) VALUES(?,?,?,?,?) ON CONFLICT(platform,remote_id) DO UPDATE SET name=excluded.name,secret=COALESCE(excluded.secret,accounts.secret),enabled=1',(ident(),platform,remote[:200],name[:100],secret))
             self.audit(c,'Cuenta registrada: '+platform+' / '+name)
     def social_accounts(self):
         """Account inventory without provider tokens or inferred remote authorization."""
@@ -76,8 +77,20 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             """)]
     def state(self):
         with self.conn() as c:
-            return {'accounts':[dict(r) for r in c.execute('SELECT id,platform,remote_id,name,enabled FROM accounts ORDER BY name')], 'campaigns':[{**dict(r), 'config':json.loads(r['config'])} for r in c.execute('SELECT id,name,status,created,error,config,revision FROM campaigns ORDER BY created DESC')], 'tasks':[dict(r) for r in c.execute('SELECT t.*,a.name account_name,a.platform FROM tasks t JOIN accounts a ON a.id=t.account ORDER BY COALESCE(t.due,\'\') DESC')], 'history':[dict(r) for r in c.execute('SELECT campaign,revision,at,actor,changes FROM campaign_history ORDER BY id DESC LIMIT 200')], 'audit':[dict(r) for r in c.execute('SELECT at,message FROM audit ORDER BY id DESC LIMIT 80')], 'families':FAMILIES,'oauth_dependencies':all(importlib.util.find_spec(n) is not None for n in ('googleapiclient','google_auth_oauthlib'))}
+            return {'accounts':[dict(r) for r in c.execute('SELECT id,platform,remote_id,name,enabled,secret IS NOT NULL AS credentials_stored FROM accounts ORDER BY name')], 'campaigns':[{**dict(r), 'config':json.loads(r['config'])} for r in c.execute('SELECT id,name,status,created,error,config,revision FROM campaigns ORDER BY created DESC')], 'tasks':[dict(r) for r in c.execute('SELECT t.*,a.name account_name,a.platform FROM tasks t JOIN accounts a ON a.id=t.account ORDER BY COALESCE(t.due,\'\') DESC')], 'history':[dict(r) for r in c.execute('SELECT campaign,revision,at,actor,changes FROM campaign_history ORDER BY id DESC LIMIT 200')], 'audit':[dict(r) for r in c.execute('SELECT at,message FROM audit ORDER BY id DESC LIMIT 80')], 'families':FAMILIES,'oauth_dependencies':all(importlib.util.find_spec(n) is not None for n in ('googleapiclient','google_auth_oauthlib'))}
     def action(self,p,d):
+        if p=='facebook_connect':
+            token=FB.valid_token(d.get('token'))
+            try: pages=FB.pages(token)
+            except Exception: raise RuntimeError('No se pudieron validar las páginas en Meta; revisa el token y permisos') from None
+            if not pages: raise ValueError('No se encontraron páginas autorizadas para crear contenido')
+            encrypted=[(pid,name,protect(pt.encode())) for pid,name,pt in pages]
+            with self.conn() as c:
+                c.execute('BEGIN IMMEDIATE')
+                for pid,name,secret in encrypted:
+                    c.execute('INSERT INTO accounts(id,platform,remote_id,name,secret) VALUES(?,?,?,?,?) ON CONFLICT(platform,remote_id) DO UPDATE SET name=excluded.name,secret=excluded.secret,enabled=1',(ident(),'facebook',pid,name,secret))
+                self.audit(c,'Páginas Facebook vinculadas: '+str(len(encrypted)))
+            return {'connected':len(encrypted)}
         if p=='account':
             if d.get('platform') not in ('facebook','instagram','tiktok'): raise ValueError('YouTube se conecta con OAuth desde el asistente local')
             self.account(d['platform'],str(d.get('remote_id','')).strip(),str(d.get('name','')).strip()); return {'registered':True,'mode':'manual'}
@@ -192,7 +205,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         for mid in media:
             m=self.lookup('media',mid)
             if not m or m.get('kind')!='clip': raise ValueError('Solo clips registrados')
-        cfg=dict(media=list(dict.fromkeys(media)),accounts=list(dict.fromkeys(accounts)),frequency=freq,start=stamp(start),kids=d['kids'],synthetic=d['synthetic'],privacy=privacy,strategy=strategy,ai=d.get('ai') is True)
+        cfg=dict(media=list(dict.fromkeys(media)),accounts=list(dict.fromkeys(accounts)),frequency=freq,start=stamp(start),kids=d['kids'],synthetic=d['synthetic'],privacy=privacy,strategy=strategy,ai=d.get('ai') is True,facebook_public=d.get('facebook_public') is True)
         cid=ident(); name=str(d.get('name','Campaña')).strip()[:120] or 'Campaña'
         with self.conn() as c:
             for aid in cfg['accounts']:
@@ -237,6 +250,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             for t in c.execute('SELECT * FROM tasks WHERE campaign=? ORDER BY rowid',(cam['id'],)).fetchall():
                 a=c.execute('SELECT * FROM accounts WHERE id=?',(t['account'],)).fetchone()
                 if not a or not a['enabled']: raise ValueError('Cuenta deshabilitada; no se aprueba la campaña')
+                if a['platform']=='facebook' and cfg.get('facebook_public') is True and not a['secret']: raise ValueError('Conecta Facebook por API antes de aprobar')
                 if c.execute("SELECT 1 FROM tasks WHERE account=? AND fingerprint=? AND id<>? AND status NOT IN ('draft','cancelled','duplicate')",(t['account'],t['fingerprint'],t['id'])).fetchone():
                     c.execute("UPDATE tasks SET status='duplicate',error='Mismo archivo y cuenta ya registrados en otra tarea' WHERE id=?",(t['id'],)); duplicate+=1; continue
                 if a['id'] not in last:
@@ -270,6 +284,16 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         with path.open('rb') as f:
             for chunk in iter(lambda:f.read(1024*1024),b''): h.update(chunk)
         if h.hexdigest()!=t['fingerprint']: raise RuntimeError('Archivo modificado después de aprobación')
+        if a['platform']=='facebook' and cfg.get('facebook_public') is True:
+            if not a['secret']: raise RuntimeError('Facebook requiere una credencial de página')
+            require_live_publication()
+            token=FB.valid_token(protect(a['secret'],True).decode())
+            rid=FB.start(token,a['remote_id'])
+            with self.conn() as c: c.execute('UPDATE tasks SET remote_id=? WHERE id=?',(rid,t['id']))
+            FB.upload(token,rid,path)
+            FB.finish(token,rid,t['title'],t['description'])
+            self.verify(t['id'],a)
+            return
         if a['platform']!='youtube':
             with self.conn() as c: c.execute("UPDATE tasks SET status='manual_ready' WHERE id=?",(t['id'],)); self.audit(c,'Entrega manual preparada: '+t['id'])
             return
@@ -285,6 +309,18 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         self.verify(t['id'],a,service)
     def verify(self,tid,a,service=None):
         with self.conn() as c: t=c.execute('SELECT * FROM tasks WHERE id=?',(tid,)).fetchone(); cfg=json.loads(c.execute('SELECT config FROM campaigns WHERE id=?',(t['campaign'],)).fetchone()[0])
+        if a['platform']=='facebook':
+            if not a['secret']: raise RuntimeError('Facebook requiere una credencial de página')
+            token=FB.valid_token(protect(a['secret'],True).decode())
+            if FB.graph('me',token,fields={'fields':'id'}).get('id')!=a['remote_id']: raise RuntimeError('Identidad Facebook no coincide')
+            item=FB.status(token,t['remote_id']); s=item.get('status',{})
+            ok=item.get('id')==t['remote_id'] and s.get('video_status')=='ready' and s.get('publishing_phase',{}).get('status')=='complete'
+            url=item.get('permalink_url','')
+            if not isinstance(url,str) or not url.startswith('https://www.facebook.com/'): url=None
+            with self.conn() as c:
+                c.execute('UPDATE tasks SET status=?,remote_url=?,metrics=?,error=?,finished=?,metrics_requested=0 WHERE id=?',('uploaded' if ok else 'review',url,json.dumps({'checked':stamp(),'video_status':s.get('video_status'),'publishing_status':s.get('publishing_phase',{}).get('status')}),None if ok else 'Publicación Facebook pendiente de confirmar',stamp(),tid))
+                self.audit(c,'Verificación Facebook: '+tid)
+            return
         service=service or self.yt(a); items=service.videos().list(part='snippet,status,statistics',id=t['remote_id']).execute(num_retries=0).get('items',[])
         if not items or items[0]['snippet']['channelId']!=a['remote_id']: raise RuntimeError('No se pudo verificar el video en el canal')
         item=items[0]; status=item['status']; metrics={**item.get('statistics',{}),'privacy':status.get('privacyStatus'),'uploadStatus':status.get('uploadStatus'),'checked':stamp()}
@@ -321,3 +357,4 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
                 else: c.execute("UPDATE tasks SET status='review',error=? WHERE id=?",(msg,(t or metric)['id']))
                 self.audit(c,'Operación requiere revisión: '+msg)
         return True
+
