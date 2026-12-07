@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         if p=='campaign': return self.create(d)
         if p=='approve': return self.approve(d)
         if p=='intensive': return self.intensive(d)
+        if p=='launch_pending': return self.launch_pending(d)
         if p in ('campaign_cancel','campaign_archive','campaign_delete'): return self.manage_campaign(p,d)
         if p=='edit':
             title=str(d.get('title','')).strip(); description=str(d.get('description',''))
@@ -179,6 +180,69 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             c.execute('UPDATE campaigns SET status=? WHERE id=?',(target,cid))
             self._history(c,cid,'operator',{'status':{'from':cam['status'],'to':target},'cancelled_pending':count})
             return {'status':target,'cancelled_pending':count}
+    def launch_pending(self,d):
+        if d.get('confirmed') is not True: raise ValueError('Confirmación explícita requerida')
+        with self.conn() as c:
+            cam=c.execute('SELECT * FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
+            if not cam or cam['status']!='paused' or cam['revision']!=d.get('revision'): raise ValueError('Pausa y recarga la campaña')
+            cfg=json.loads(cam['config'])
+            accounts=c.execute("SELECT DISTINCT a.* FROM accounts a JOIN tasks t ON a.id=t.account WHERE t.campaign=? AND t.status IN ('scheduled','review')",(cam['id'],)).fetchall()
+        ready={}; blocked=[]
+        for a in accounts:
+            try:
+                if not a['enabled'] or not a['secret']: raise ValueError('Credencial no disponible')
+                if a['platform']=='facebook' and cfg.get('facebook_public'):
+                    token=FB.valid_token(protect(a['secret'],True).decode())
+                    if FB.graph('me',token,fields={'fields':'id'}).get('id')!=a['remote_id']: raise ValueError('Identidad incorrecta')
+                elif a['platform']=='youtube':
+                    self.yt(a)
+                    with self.conn() as c: a=c.execute('SELECT * FROM accounts WHERE id=?',(a['id'],)).fetchone()
+                else: raise ValueError('Destino no automático')
+                ready[a['id']]=a
+            except Exception: blocked.append(a['name'])
+        with self.conn() as source:
+            backup=self.db.with_name('publisher-backup-'+ident()+'.sqlite3')
+            dest=sqlite3.connect(backup)
+            try: source.backup(dest)
+            finally: dest.close()
+        with self.conn() as c:
+            c.execute('BEGIN IMMEDIATE')
+            current=c.execute('SELECT * FROM campaigns WHERE id=?',(cam['id'],)).fetchone()
+            if current['status']!='paused' or current['revision']!=cam['revision']: raise ValueError('Campaña modificada; recarga')
+            if c.execute("SELECT 1 FROM tasks WHERE campaign=? AND status='uploading'",(cam['id'],)).fetchone(): raise ValueError('Carga activa')
+            for aid,a in list(ready.items()):
+                latest=c.execute('SELECT * FROM accounts WHERE id=?',(aid,)).fetchone()
+                if not latest or not latest['enabled'] or latest['secret']!=a['secret']:
+                    blocked.append(a['name']); del ready[aid]
+            start=now(); scheduled=0; recovered=0
+            for a in accounts:
+                aid=a['id']
+                if aid not in ready:
+                    c.execute("UPDATE tasks SET status='review',error='Credencial no validada; vuelve a conectar la cuenta' WHERE campaign=? AND account=? AND status='scheduled' AND remote_id IS NULL AND remote_url IS NULL",(cam['id'],aid))
+                    continue
+                rows=c.execute("SELECT * FROM tasks WHERE campaign=? AND account=? ORDER BY rowid",(cam['id'],aid)).fetchall()
+                eligible=[]
+                for t in rows:
+                    if t['remote_id'] or t['remote_url']: continue
+                    retry=t['status']=='review' and a['platform']=='facebook' and t['error']=='Meta rechazó la solicitud (HTTP 401); verifica permisos y cuenta'
+                    credential_block=t['status']=='review' and t['error']=='Credencial no validada; vuelve a conectar la cuenta'
+                    if t['status']=='scheduled' or retry or credential_block: eligible.append((t,retry))
+                if any(t['status']=='review' and t['id'] not in {x[0]['id'] for x in eligible} for t in rows):
+                    blocked.append(a['name']); continue
+                for t,retry in eligible:
+                    if c.execute("SELECT 1 FROM tasks WHERE account=? AND fingerprint=? AND id<>? AND status NOT IN ('draft','cancelled','duplicate')",(aid,t['fingerprint'],t['id'])).fetchone(): 
+                        blocked.append(a['name']); break
+                else:
+                    for i,(t,retry) in enumerate(eligible):
+                        c.execute("UPDATE tasks SET status='scheduled',due=?,error=NULL,finished=NULL WHERE id=?",(stamp(start+timedelta(seconds=60*i)),t['id']))
+                        scheduled+=1; recovered+=int(retry)
+                    continue
+                c.execute("UPDATE tasks SET status='review',error='Posible duplicado; revisión requerida' WHERE campaign=? AND account=? AND status='scheduled'",(cam['id'],aid))
+            cfg.update(start=stamp(start),schedule_mode='intensive')
+            c.execute("UPDATE campaigns SET config=?,status=? WHERE id=?",(json.dumps(cfg),'approved' if scheduled else 'paused',cam['id']))
+            self._history(c,cam['id'],'operator',{'launch_pending':scheduled,'recovered_401':recovered,'blocked_accounts':sorted(set(blocked))})
+        return {'scheduled':scheduled,'recovered_401':recovered,'blocked_accounts':sorted(set(blocked))}
+
     def intensive(self,d):
         start=date(d.get('start'))
         with self.conn() as c:
