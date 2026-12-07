@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         if p=='campaign': return self.create(d)
         if p=='approve': return self.approve(d)
         if p=='intensive': return self.intensive(d)
+        if p in ('campaign_cancel','campaign_archive','campaign_delete'): return self.manage_campaign(p,d)
         if p=='edit':
             title=str(d.get('title','')).strip(); description=str(d.get('description',''))
             tags=d.get('tags',[])
@@ -152,6 +153,32 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         revision=c.execute('SELECT revision FROM campaigns WHERE id=?',(campaign,)).fetchone()[0]
         c.execute('INSERT INTO campaign_history(campaign,revision,at,actor,changes) VALUES(?,?,?,?,?)',(campaign,revision,stamp(),actor,json.dumps(changes,ensure_ascii=False,sort_keys=True)))
         self.audit(c,'Campaign edit '+json.dumps(changes,ensure_ascii=False,sort_keys=True))
+    def manage_campaign(self,p,d):
+        if d.get('confirmed') is not True: raise ValueError('Confirmación explícita requerida')
+        with self.conn() as c:
+            c.execute('BEGIN IMMEDIATE')
+            cam=c.execute('SELECT * FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
+            if not cam or cam['revision']!=d.get('revision'): raise ValueError('Recarga la campaña antes de continuar')
+            cid=cam['id']
+            if cam['status']=='preparing' or c.execute("SELECT 1 FROM tasks WHERE campaign=? AND status='uploading'",(cid,)).fetchone():
+                raise ValueError('Hay una operación activa; espera a que termine')
+            if p=='campaign_delete':
+                if cam['status'] not in ('draft','error','queued','archived','cancelled') or c.execute("""SELECT 1 FROM tasks WHERE campaign=? AND
+                    (status NOT IN ('draft','cancelled','duplicate') OR remote_id IS NOT NULL OR remote_url IS NOT NULL OR finished IS NOT NULL)""",(cid,)).fetchone():
+                    raise ValueError('No se puede eliminar una campaña con historial de ejecución; archívala')
+                c.execute('DELETE FROM tasks WHERE campaign=?',(cid,))
+                c.execute('DELETE FROM campaign_history WHERE campaign=?',(cid,))
+                c.execute('DELETE FROM campaigns WHERE id=?',(cid,))
+                self.audit(c,'Campaña local eliminada: '+cid+' / '+cam['name'])
+                return {'deleted':True}
+            target='archived' if p=='campaign_archive' else 'cancelled'
+            if cam['status'] not in ('draft','queued','error','approved','paused','cancelled','archived') or (cam['status']=='archived' and target!='archived'):
+                raise ValueError('Estado no disponible para esta operación')
+            count=c.execute("""UPDATE tasks SET status='cancelled',error='Cancelada por operador'
+                WHERE campaign=? AND status IN ('draft','scheduled','manual_ready') AND remote_id IS NULL AND remote_url IS NULL""",(cid,)).rowcount
+            c.execute('UPDATE campaigns SET status=? WHERE id=?',(target,cid))
+            self._history(c,cid,'operator',{'status':{'from':cam['status'],'to':target},'cancelled_pending':count})
+            return {'status':target,'cancelled_pending':count}
     def intensive(self,d):
         start=date(d.get('start'))
         with self.conn() as c:
