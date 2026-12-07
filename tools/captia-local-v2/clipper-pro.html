@@ -60,7 +60,60 @@ function refresh(){
       .finally(()=>{refreshing=false});
     return refreshing;
 }
-async function upload(f){if(!f||busy)return;busy=true;$('start').disabled=true;$('uploadProgress').hidden=false;$('uploadProgress').value=0;$('uploadStatus').textContent='Importando '+f.name;try{let result=await new Promise((resolve,reject)=>{let x=new XMLHttpRequest();x.open('POST','/api/clipper-pro/upload');x.setRequestHeader('X-Captia-Token',S.token);x.setRequestHeader('X-Filename',encodeURIComponent(f.name));x.upload.onprogress=ev=>{if(ev.lengthComputable)$('uploadProgress').value=100*ev.loaded/ev.total};x.onload=()=>{try{let d=JSON.parse(x.responseText);if(x.status!==200)throw Error(d.error);resolve(d.result)}catch(ex){reject(ex)}};x.onerror=()=>reject(Error('Error de conexión'));x.send(f)});await refresh();$('source').value=result.id;$('uploadStatus').textContent='Importado correctamente';message('Video listo para producir.')}catch(ex){$('uploadStatus').textContent='Error de importación';message(ex.message,true)}finally{busy=false;$('uploadProgress').hidden=true;render();$('file').value=''}}
+function localUpload(file,onProgress){
+    return new Promise((resolve,reject)=>{
+        const request=new XMLHttpRequest();
+        request.open('POST','/api/clipper-pro/upload');
+        request.setRequestHeader('X-Captia-Token',S.token);
+        request.setRequestHeader('X-Filename',encodeURIComponent(file.name));
+        request.upload.onprogress=event=>{if(event.lengthComputable)onProgress(event.loaded,event.total)};
+        request.onload=()=>resolve(new Response(request.responseText,{
+            status:request.status,headers:{'Content-Type':request.getResponseHeader('Content-Type')||'text/plain'}
+        }));
+        request.onerror=()=>reject(Error('Error de conexión con CAPTIA LOCAL'));
+        request.send(file);
+    });
+}
+async function upload(file){
+    if(!file||busy)return;
+    busy=true;
+    $('start').disabled=true;
+    $('uploadProgress').hidden=false;
+    $('uploadProgress').value=0;
+    $('uploadStatus').textContent='Importando '+file.name;
+    try{
+        const progress=(received,total)=>{
+            $('uploadProgress').value=100*received/total;
+            $('uploadStatus').textContent=received===total?'Verificando y registrando el video…':
+                `Importando ${file.name} · ${received.toLocaleString()} de ${total.toLocaleString()} bytes`;
+        };
+        const cloud=location.pathname.startsWith('/produccion/');
+        if(cloud&&!window.captiaUploadClipper)throw Error('El transporte Cloud de Clipper no está disponible.');
+        const response=await (cloud?window.captiaUploadClipper(file,progress):localUpload(file,progress));
+        const json=response.headers.get('Content-Type')?.includes('json');
+        const body=json?await response.json().catch(()=>null):null;
+        if(!response.ok){
+            const detail=body?.error||(json?'':(await response.text()).split(/\r?\n/,1)[0].slice(0,160));
+            throw Error(`HTTP ${response.status}${detail?' · '+detail:''}`);
+        }
+        if(!body?.result?.id)throw Error('CAPTIA no confirmó el registro del video.');
+        if(cloud&&!/^[0-9a-f]{64}$/.test(body.result.sha256||'')){
+            throw Error('El equipo no confirmó la integridad del video.');
+        }
+        await refresh();
+        $('source').value=body.result.id;
+        $('uploadStatus').textContent='Importado correctamente';
+        message('Video listo para producir.');
+    }catch(error){
+        $('uploadStatus').textContent='Error de importación';
+        message(error.message,true);
+    }finally{
+        busy=false;
+        $('uploadProgress').hidden=true;
+        render();
+        $('file').value='';
+    }
+}
 $('drop').onclick=()=>$('file').click();$('drop').onkeydown=ev=>{if(['Enter',' '].includes(ev.key)){ev.preventDefault();$('file').click()}};$('file').onchange=()=>upload($('file').files[0]);$('drop').ondragover=ev=>{ev.preventDefault();$('drop').classList.add('over')};$('drop').ondragleave=()=>$('drop').classList.remove('over');$('drop').ondrop=ev=>{ev.preventDefault();$('drop').classList.remove('over');upload(ev.dataTransfer.files[0])};
 function durationConfig(){const mode=$('durationMode').value;if(mode==='auto')return {mode:'auto'};let a,b;if(mode==='range'||mode==='exact'){a=Number($('durationMin').value);b=mode==='exact'?a:Number($('durationMax').value)}else{[a,b]=mode.split('-').map(Number)}if(!Number.isInteger(a)||!Number.isInteger(b)||a<10||b>180||a>b||(mode!=='exact'&&a===b))throw Error('Duración inválida: elige entre 10 y 180 segundos.');return {mode:mode==='exact'?'exact':'range',min:a,max:b}}
 function durationUI(){let m=$('durationMode').value;$('durationCustom').hidden=!['range','exact'].includes(m);$('durationMaxWrap').hidden=m==='exact';$('durationMinLabel').textContent=m==='exact'?'Duración exacta (segundos)':'Mínimo (segundos)';$('durationHint').textContent=m==='exact'?'Duración exacta solicitada; puede cortar una frase.':'El motor intenta respetar los segmentos de voz dentro del intervalo.'}

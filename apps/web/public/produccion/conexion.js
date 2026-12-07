@@ -39,39 +39,66 @@
       if (attempt >= 3 || delay > 30000) return response;
     }
   }
-  async function execute(endpoint, method, data) {
+  async function execute(endpoint, method, data, polls = 25) {
     const device = selector?.value;
     const submitted = await request({ org, device, endpoint, method, data });
     if (submitted.status !== 202) return submitted;
+    if (!submitted.headers.get("Content-Type")?.includes("json")) return fail("Respuesta inválida de CAPTIA Cloud.", 502);
     const { job } = await submitted.json();
-    for (let attempt = 0; attempt < 25; attempt++) {
+    for (let attempt = 0; attempt < polls; attempt++) {
       await wait(attempt < 3 ? 1200 : 2500);
       const fetched = await request({ org, device, job });
       if (fetched.status === 202) continue;
       if (!fetched.ok) return fetched;
+      if (!fetched.headers.get("Content-Type")?.includes("json")) return fail("Respuesta inválida de CAPTIA Cloud.", 502);
       const result = await fetched.json();
       return Response.json(result.response, { status: result.status });
     }
     return fail("El equipo no respondió a tiempo. Consulta Equipos y resultados antes de volver a enviar.", 504);
   }
-  async function upload(target, blob, headers) {
-    if (!(blob instanceof Blob) || !blob.size || blob.size > 8 * 1024 * 1024) {
-      return fail("La transferencia por CONNECT admite archivos de hasta 8 MiB.", 413);
+  async function upload(target, blob, headers, onProgress) {
+    const clipper = target === "/api/clipper-pro/upload";
+    const limit = clipper ? 2 * 1024 ** 3 : 8 * 1024 ** 2;
+    if (!(blob instanceof Blob) || !blob.size || blob.size > limit) {
+      return fail(clipper ? "Selecciona un video de hasta 2 GiB." :
+        "La transferencia por CONNECT admite archivos de hasta 8 MiB.", 413);
     }
     const transfer = crypto.randomUUID();
-    const filename = decodeURIComponent(new Headers(headers).get("X-Filename") ?? blob.name ?? "grabacion.webm");
-    for (let offset = 0; offset < blob.size; offset += 42000) {
+    const encodedName = new Headers(headers).get("X-Filename");
+    const filename = encodedName === null ? blob.name ?? "grabacion.webm" : decodeURIComponent(encodedName);
+    const blockSize = clipper ? 2 * 1024 ** 2 : 42000;
+    for (let offset = 0; offset < blob.size; offset += blockSize) {
       if (notice) notice.textContent = `Transfiriendo al equipo · ${Math.floor(offset * 100 / blob.size)}%`;
-      const piece = new Uint8Array(await blob.slice(offset, offset + 42000).arrayBuffer());
-      const block = btoa(String.fromCharCode(...piece));
-      const response = await execute("/api/transfer", "POST", { target, transfer, filename, offset, total: blob.size, block });
-      if (!response.ok || offset + piece.length === blob.size) {
+      const piece = new Uint8Array(await blob.slice(offset, offset + blockSize).arrayBuffer());
+      let binary = "";
+      for (let index = 0; index < piece.length; index += 16384) {
+        binary += String.fromCharCode(...piece.subarray(index, index + 16384));
+      }
+      const block = btoa(binary);
+      const sha256 = clipper ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", piece))]
+        .map((byte) => byte.toString(16).padStart(2, "0")).join("") : undefined;
+      const received = offset + piece.length;
+      const response = await execute("/api/transfer", "POST", { target, transfer, filename, offset, total: blob.size, block, sha256 },
+        clipper && received === blob.size ? 75 : 25);
+      if (response.ok && received < blob.size && (!response.headers.get("Content-Type")?.includes("json") ||
+          (await response.clone().json()).received !== received)) {
+        return fail("El equipo no confirmó el fragmento.", 502);
+      }
+      if (response.ok) onProgress?.(received, blob.size);
+      if (!response.ok || received === blob.size) {
         if (notice) notice.textContent = response.ok ? "Archivo recibido por el equipo." : "Transferencia interrumpida.";
         return response;
       }
     }
     return fail("Transferencia incompleta.", 500);
   }
+  window.captiaUploadClipper = (file, onProgress) => {
+    if (!org || context?.dataset.mfaBlocked !== "false" || !selector?.value) {
+      return Promise.resolve(fail("Selecciona una organización y un equipo autorizado.", 403));
+    }
+    return upload("/api/clipper-pro/upload", file, {}, onProgress)
+      .catch(() => fail("Transferencia interrumpida antes de la confirmación del equipo.", 503));
+  };
   window.fetch = async (input, options = {}) => {
     if (typeof input !== "string" || !input.startsWith("/api/")) return transport(input, options);
     if (notice) notice.textContent = "";

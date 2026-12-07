@@ -7,7 +7,7 @@ import { ConnectController } from "../src/modules/connect.controller.js";
 const org = "11111111-1111-4111-8111-111111111111";
 const device = "22222222-2222-4222-8222-222222222222";
 const job = "33333333-3333-4333-8333-333333333333";
-const request = (aal: "aal1" | "aal2" = "aal2") => ({ auth: { aal } }) as AuthedRequest;
+const request = (aal: "aal1" | "aal2" = "aal2") => ({ auth: { aal }, headers: {} }) as AuthedRequest;
 
 function fixture(...steps: [RegExp, unknown[], unknown][]) {
   const db = {
@@ -93,4 +93,12 @@ test("CONNECT requires AAL2 for infrastructure results and limits revocation to 
   await assert.rejects(shared.controller.workspaceResult(request("aal1"), org, job), { code: "mfa_required" });
   await assert.rejects(shared.controller.command(request(), org, { action: "revoke", device }), { code: "not_found" });
   shared.done();
+});
+
+test("CONNECT rejects non-transfer commands with the Clipper transfer content type", async () => {
+  const invalid = fixture();
+  const req = request();
+  req.headers["content-type"] = "application/vnd.captia.clipper-transfer+json";
+  await assert.rejects(invalid.controller.command(req, org, enqueue), { code: "validation_failed" });
+  invalid.done();
 });
