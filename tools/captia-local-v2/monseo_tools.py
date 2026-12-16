@@ -39,6 +39,15 @@ spec('compliance_check','28-05','Revisión de cumplimiento',[T,f('rights','Confi
 spec('resource_check','29-01','Diagnóstico local de almacenamiento',[],'Comprueba espacio del disco de MonSEO, sin leer secretos.')
 spec('executive_brief','30-01','Informe ejecutivo por canal',[],'Resume registros reales, pendientes y recomendaciones deterministas.')
 
+spec('share_history','08-01','Compartidos por mil vistas',[],'Pares diarios del mismo informe y pieza, sin pronóstico de viralidad.')
+spec('experiment_history','27-03','Memoria de experimentos',[],'Agrupa diferencias por métrica conservando periodos y muestras.')
+spec('declines','26-05','Descensos observados',[],'Compara observaciones sucesivas por pieza e indicador.')
+G=f('geo','País (dos letras)','text')
+spec('emerging','01-02','Cambios en tendencias',[G],'Últimas dos capturas del país. only_first identifica temas nuevos en la muestra.')
+spec('geography','01-05','Cruce de mercados',[G,f('other','Segundo país','text')],'Compara las últimas capturas de dos países, conservando ambas fechas.')
+spec('campaign_summary','26-04','Informe por campaña',[],'Últimos 250 grupos por día y fuente. El alcance y los porcentajes no se suman.')
+spec('receipt_check','19-04','Conciliar Publisher',[f('campaign','ID de campaña de Publisher','text')],'Consulta local de la plataforma del perfil. Sin reintentos ni envíos.')
+spec('video_probe','15-05','Verificar archivo de video',[f('media','Video de la biblioteca','media')],'Mide dimensiones, duración y códec mediante Clipper y FFprobe.')
 def clean(x,n=12000):
     if not isinstance(x,str) or not x.strip() or len(x)>n:raise ValueError('Texto obligatorio, máximo '+str(n))
     return x.strip()
@@ -47,7 +56,7 @@ def num(x,a,b):
     v=float(x)
     if not math.isfinite(v) or not a<=v<=b:raise ValueError('Número fuera de rango')
     return v
-METRICS={'views','watch_minutes','subscribers_net','ctr_percent','retention_percent','comments','shares'}
+METRICS={'reach','conversions','views','watch_minutes','subscribers_net','ctr_percent','retention_percent','comments','shares'}
 def prepare(engine,c,ch,key,d):
     if d.get('authorized') is not True:raise ValueError('Confirma uso autorizado y ausencia de secretos / datos personales')
     result={}
@@ -91,6 +100,24 @@ def execute(engine,c,r,p,inp):
     k=r['tool'];ch=r['channel'];text=inp.get('text','');other=inp.get('other','');base={'method':'Reglas y datos aportados; resultado interno para revisión','external_action':False}
     def data(t):return [dict(x) for x in c.execute(f'SELECT * FROM {t} WHERE channel=? ORDER BY rowid DESC LIMIT 500',(ch,))]
     def result(**kw):return {**base,**kw}
+    if k in ('emerging','geography','campaign_summary','receipt_check','video_probe'):
+        import monseo_ops as ops
+        if k=='campaign_summary':return result(groups=ops.campaign_summary(c,ch))
+        if k=='receipt_check':return result(**ops.reconcile(engine.publisher(),inp['campaign'],p['platform']))
+        if k=='video_probe':return result(**ops.inspect_video(engine,inp['media']))
+        return result(**ops.topics(c,ch,inp['geo'],inp.get('other')))
+    if k=='share_history':
+        from monseo_ops import share_history
+        pairs=share_history(c,ch)
+        return result(pairs=pairs,median=st.median(x['shares_per_1000_views'] for x in pairs) if pairs else None,prediction=None)
+    if k=='experiment_history':
+        groups=co.defaultdict(list)
+        for e in data('experiments'):
+            groups[e['metric']].append(dict(id=e['id'],period=e['period'],hypothesis=e['hypothesis'],n_a=e['n_a'],n_b=e['n_b'],delta=e['variant']-e['baseline']))
+        return result(by_metric=groups,warning='Sin inferencia causal ni ganador automático')
+    if k=='declines':
+        from monseo_ops import insights
+        return result(alerts=[x for x in insights(c) if x['channel']==ch and 'alert' in x][:50])
     if 'opportunity' in inp:
         o=engine.scoped(c,'opportunities',inp['opportunity'],ch);src=engine.scoped(c,'sources',o['source'],ch);topic=o['topic']
     if k=='trend_series':
