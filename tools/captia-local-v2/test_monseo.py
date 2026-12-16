@@ -55,6 +55,55 @@ class TestEngine(unittest.TestCase):
     def tasks(self):
         return self.e.snapshot()["tasks"][::-1]
 
+    def test_goal(self):
+        self.act("mission",opportunity=self.op,mode="local",priority=1,goal="brief")
+        while self.e.once():
+            pass
+        self.assertEqual([t["tool"] for t in self.tasks()],["rank","brief"])
+
+    def test_trace(self):
+        self.plan()
+        while self.e.once():
+            pass
+        result=self.e.action("trace",dict(channel=self.ch,task=self.tasks()[-1]["id"]))
+        self.assertEqual(result["chain"][0]["source"]["title"],"Test")
+        self.assertEqual(len(result["chain"]),3)
+        self.assertFalse(result["external_execution_verified"])
+
+    def test_overflow(self):
+        for _ in range(9):
+            self.plan(priority=0)
+        self.assertEqual(self.tasks()[-1]["status"],"waiting")
+        self.act("reprioritize",task=self.tasks()[-1]["id"],priority=2)
+        self.e.once()
+        self.assertEqual(self.tasks()[-3]["status"],"done")
+        while self.e.once():
+            self.assertLessEqual(sum(t["status"]=="queued" for t in self.tasks()),25)
+        self.assertEqual([t["status"] for t in self.tasks()],["done"]*27)
+
+    def test_replan(self):
+        self.plan()
+        self.plan()
+        first=self.tasks()[0]["id"]
+        with self.e.db() as c:
+            c.execute("UPDATE tasks SET input='{}' WHERE id=?",(first,))
+        self.e.once()
+        self.e.once()
+        self.assertEqual([t["status"] for t in self.tasks()[:4]],
+                         ["error","waiting","waiting","done"])
+        with self.e.db() as c:
+            c.execute("UPDATE tasks SET input=? WHERE id=?",(json.dumps({"opportunity":self.op}),first))
+        self.act("retry",id=first)
+        self.e.once()
+        self.e.once()
+        self.act("review",id=first,decision="rejected")
+        while self.e.once():
+            pass
+        self.assertEqual(self.tasks()[2]["status"],"waiting")
+        self.act("review",id=first,decision="approved")
+        self.assertTrue(self.e.once())
+        self.assertEqual(self.tasks()[2]["status"],"done")
+
     def test_profiles_parallel(self):
         self.e.workers=2
         fields=list(m.research.FOCUS.items())

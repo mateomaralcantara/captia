@@ -93,9 +93,9 @@ else if(page==='radar'){
 }
 else if(page==='missions'){
  s=section('Priorizar oportunidad → preparar brief → revisar título y evidencia');
- form(s,'mission',[['opportunity','Oportunidad','select',scope('opportunities').map(x=>[x.id,x.topic])],priorityField,['mode','Avance','select',[['supervised','Aprobación entre pasos'],['local','Automático local']]]],{channel:ch()});
+ form(s,'mission',[['opportunity','Oportunidad','select',scope('opportunities').map(x=>[x.id,x.topic])],priorityField,['goal','Objetivo','select',[['seo','SEO'],['brief','Brief'],['rank','Ranking']]],['mode','Avance','select',[['supervised','Aprobación entre pasos'],['local','Automático local']]]],{channel:ch()});
  add(s,'Revisa los resultados en Content Factory. Cancelar un paso pendiente cancela sus sucesores.');
- rows(s,scope('steps'),(a,x)=>{add(a,x.mission.slice(0,8)+' · '+x.tool+' · '+x.status);add(a,'Prioridad '+x.priority+(x.supervised?' · Supervisada':' · Local'));if(x.status==='queued')btn(a,'Cancelar desde aquí',()=>post('cancel',{id:x.task}))})
+ rows(s,scope('steps'),(a,x)=>{add(a,x.mission.slice(0,8)+' · '+x.tool+' · '+x.status);add(a,'Prioridad '+x.priority+(x.supervised?' · Supervisada':' · Local'));if(['queued','waiting'].includes(x.status))btn(a,'Cambiar prioridad a '+((x.priority+1)%3),()=>post('reprioritize',{channel:ch(),task:x.task,priority:(x.priority+1)%3}));if(['queued','waiting'].includes(x.status))btn(a,'Cancelar desde aquí',()=>post('cancel',{id:x.task}))})
 }
 else if(page==='calendar'){
  s=section('Reservas internas · sin publicación');

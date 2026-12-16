@@ -52,7 +52,8 @@ def audit(agent, text):
     for i,line in enumerate(text.splitlines(),1):
         if re.search(r'\b'+normalize(focus)+r'\w*', normalize(line)):
             matches.append(dict(line=i, excerpt=line[:300]))
-    return dict(agent=agent, focus=focus, occurrences=len(matches), evidence=matches[:10],
+    extra = classify_intent(text) if agent == '02-03' else {}
+    return dict(**extra, agent=agent, focus=focus, occurrences=len(matches), evidence=matches[:10],
                 next_step=('Contrastar con la fuente original' if matches else
                            'Solicitar evidencia sobre '+focus), verified=False)
 
@@ -96,3 +97,22 @@ def shot(raw):
     if not result['shotId'].startswith(result['scene']+'-'):
         raise ValueError('Escena inconsistente')
     return result
+
+
+# Categorías de búsqueda en español. Los empates requieren revisión.
+INTENTS = {
+    "navegacion": r"sitio oficial|iniciar sesion|acceder a|portal de|mi cuenta|pagina oficial|login",
+    "transaccion": r"comprar|reservar|contratar|descargar|suscribirme|pedir|inscribirme|alquilar",
+    "comparacion": r"mejor(?:es)?|comparativa|comparar|vs|versus|alternativas?|resenas?|opiniones|diferencias?",
+    "informacion": r"como|por que|que es|que significa|tutorial|cuando|guia|donde|historia de|quien",
+}
+
+
+def classify_intent(query):
+    normalized = ' '.join(normalize(query).split())
+    signals = {category: re.findall(r'\b(?:' + pattern + r')\b', normalized)
+               for category, pattern in INTENTS.items()}
+    hits = [k for k,v in signals.items() if v]
+    if 'transaccion' in hits and set(hits) <= {'transaccion','informacion'}:
+        hits = ['transaccion']
+    return dict(intent=hits[0] if len(hits)==1 else 'indeterminada', signals=signals)

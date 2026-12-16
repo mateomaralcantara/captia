@@ -26,6 +26,7 @@ TOOLS={
  'workflow':('30-01','Flujo editorial: ranking → brief → revisión SEO')}
 TOOLS.update({k:(v['agent'],v['name']) for k,v in EXTRA.SPECS.items()})
 TOOLS.update({'audit_'+a:(a,'Extraer evidencia de '+field) for a,field in research.FOCUS.items()})
+TOOLS['audit_02-03']=('02-03','Clasificar intención de búsqueda en español')
 TOOLS.update(viralcine=('17-05','Plano ViralCine a SEO'), verify_video=('19-04','Comprobar video público YouTube'))
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS watches(channel TEXT PRIMARY KEY REFERENCES channels(id), geo TEXT, due REAL);
@@ -99,9 +100,9 @@ class Engine:
         with self.db() as c:
             s={k:self.rows(c,k) for k in ('channels','sources','opportunities','tasks','events','memory','metrics','experiments','approvals')}; s['stopped']=self.stop(c)
             s['channels']=self.rows(c,'channels',-1)
-            s['tasks']=[dict(x) for x in c.execute('''SELECT * FROM tasks WHERE status IN ('queued','running','error','review')
+            s['tasks']=[dict(x) for x in c.execute('''SELECT * FROM tasks WHERE status IN ('queued','waiting','running','error','review')
                         OR id IN (SELECT id FROM tasks ORDER BY rowid DESC LIMIT 200)
-                        OR id IN (SELECT parent FROM steps JOIN tasks ON tasks.id=steps.task WHERE tasks.status='queued')
+                        OR id IN (SELECT parent FROM steps JOIN tasks ON tasks.id=steps.task WHERE tasks.status IN ('queued','waiting'))
                         ORDER BY rowid DESC''')]
             ids=[x['id'] for x in s['tasks']]
             s['approvals']=[dict(x) for x in c.execute('SELECT * FROM approvals WHERE task IN (SELECT value FROM json_each(?))',(dump(ids),))]
@@ -146,10 +147,10 @@ class Engine:
             elif a in ('cancel','retry'):
                 r=c.execute('SELECT * FROM tasks WHERE id=?',(d.get('id'),)).fetchone()
                 if not r: raise ValueError('Tarea inexistente')
-                if a=='cancel' and r['status']=='queued':
+                if a=='cancel' and r['status'] in ('queued','waiting'):
                     c.execute('''WITH RECURSIVE branch(id) AS (SELECT ? UNION SELECT task FROM steps JOIN branch ON parent=branch.id)
-                                 UPDATE tasks SET status='cancelled',finished=? WHERE id IN branch AND status='queued' ''',(r['id'],t))
-                elif a=='retry' and r['status'] in ('error','review') and r['attempt']<3 and not self.stop(c): c.execute("UPDATE tasks SET status='queued',error=NULL,started=NULL,finished=NULL WHERE id=?",(r['id'],)); self.wake.set()
+                                 UPDATE tasks SET status='cancelled',finished=? WHERE id IN branch AND status IN ('queued','waiting') ''',(r['id'],t))
+                elif a=='retry' and r['status'] in ('error','review') and r['attempt']<3 and not self.stop(c) and ops.active(c)<25: c.execute("UPDATE tasks SET status='queued',error=NULL,started=NULL,finished=NULL WHERE id=?",(r['id'],)); self.wake.set()
                 else: raise ValueError('Transición no permitida')
                 self.event(c,r['id'],a,'Acción humana'); return {'id':r['id']}
             else:
@@ -161,6 +162,34 @@ class Engine:
                     elif re.fullmatch('[A-Z]{2}',geo):
                         c.execute('INSERT OR REPLACE INTO watches VALUES (?,?,?)',(ch,geo,time.time()))
                     else: raise ValueError('País inválido')
+                elif a=='trace':
+                    task=self.scoped(c,'tasks',d.get('task'),ch)
+                    chain=[]
+                    while task:
+                        key=task['id']
+                        step=c.execute('SELECT * FROM steps WHERE task=?',(key,)).fetchone()
+                        item=dict(task=task,step=dict(step) if step else None)
+                        for name,query in {
+                            'decisions':'SELECT * FROM approvals WHERE task=?',
+                            'events':'SELECT * FROM events WHERE task=? ORDER BY id',
+                            'reservations':'SELECT * FROM calendar WHERE task=?',
+                            'results':'SELECT o.* FROM outcomes o JOIN calendar b ON b.id=o.reservation WHERE b.task=? ORDER BY day,metric'
+                        }.items():
+                            item[name]=[dict(x) for x in c.execute(query,(key,))]
+                        op=json.loads(task['input']).get('opportunity')
+                        if op:
+                            item['opportunity']=self.scoped(c,'opportunities',op,ch)
+                            item['source']=self.scoped(c,'sources',item['opportunity']['source'],ch)
+                        chain.append(item)
+                        task=self.scoped(c,'tasks',step['parent'],ch) if step and step['parent'] else None
+                    return dict(chain=chain[::-1],external_execution_verified=False)
+                elif a=='reprioritize':
+                    row=c.execute('SELECT mission FROM steps JOIN tasks ON task=id WHERE task=? AND channel=? AND status IN ("queued","waiting")',(d.get('task'),ch)).fetchone()
+                    if not row: raise ValueError('Paso pendiente requerido')
+                    i=row['mission']
+                    c.execute('UPDATE steps SET priority=? WHERE mission=?',(ops.priority(d),i))
+                    self.event(c,d['task'],'priority',d['priority'])
+                    self.wake.set()
                 elif a=='mission':
                     ops.plan(self,c,ch,d,i,t,TOOLS)
                 elif a=='reserve':
@@ -318,6 +347,7 @@ class Engine:
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')
             if self.stop(c) or c.execute("SELECT count(*) FROM tasks WHERE status='running'").fetchone()[0]>=self.workers: return False
+            ops.replan(self,c)
             r=c.execute(ops.NEXT).fetchone()
             if not r: return False
             r=dict(r); c.execute("UPDATE tasks SET status='running',started=?,attempt=attempt+1 WHERE id=?",(now(),r['id'])); self.event(c,r['id'],'running',r['agent'])

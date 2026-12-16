@@ -1,3 +1,28 @@
+## Fase 1 · candidato aislado sobre 0.5.0
+
+03 · +2 locales. Plan según objetivo, espera persistente y reevaluación de antecesores, capacidad y prioridad al seleccionar trabajo. El fallo libera plazas para otras ramas. El reintento requiere intervención. Desde tools/captia-local-v2 ejecutar python -m unittest test_monseo.TestEngine.test_goal test_monseo.TestEngine.test_overflow test_monseo.TestEngine.test_replan test_monseo.TestEngine.test_supervision test_monseo.TestEngine.test_cancel_priority test_monseo.TestEngine.test_trace.
+
+05 · +2 locales por evaluación de intención de búsqueda en español. python monseo_eval.py imprime precisión, exhaustividad y errores. Dos conjuntos editoriales propios con cinco clases equilibradas. Desarrollo 34/40 antes y 36/40 tras ajustar el singular. Segundo conjunto 16/20, precisión macro 90 %, exhaustividad macro 80 %. Las cuatro omisiones se clasificaron como indeterminadas. Sin validación independiente ni estimación de rendimiento en tráfico real.
+
+01 y 18 · 0. El perfil 02-03 incorpora clasificación. La cobertura de 150 especialidades sigue pendiente. POST local /api/monseo/trace con channel y task devuelve antecesores, fuente, decisiones vigentes, eventos, reservas y resultados locales. Falta ejecución externa verificada e historial completo de revisiones. Total local 68/100, servicio sin actualizar 64/100.
+
+## MonSEO 0.5.0 · validación aislada
+
+La línea base documentada de 0.4.0 es 60/100. Se acreditan las condiciones 07 y 20 por dos puntos cada una. Resultado local de 64/100. El servicio que ya estaba abierto no se reinició.
+
+| Condición | Evidencia | Incremento |
+|---|---|---:|
+| 07 · Entrada desde ViralCine | En Agentes, seleccionar canal y pegar el JSON autorizado del plano. Se probó E01-P02-SE-DETIENEN-V1.json de ViralCine v7, esquema 1.0. Conservó los identificadores y produjo cuatro borradores. Solo se importan metadatos. | 2 |
+| 20 · Detección de bloqueo | Cada trabajador registra su pulso monotónico. Tras 120 segundos sin avance aparece en stalled. Se probó un pulso atrasado junto a otro sano y la clasificación del supervisor con respuesta simulada. El supervisor consulta /api/health?monseo=1. No reinicia trabajos bloqueados. | 2 |
+| 01 · Agentes | test_profiles_parallel ejecutó los 150 perfiles por lotes de 25 con dos plazas y cuatro consumidores de prueba. La extracción por término y línea es compartida. Falta comprobar las especialidades completas. | 0 |
+| 13 · Conciliación | Resultados consulta YouTube oEmbed con ID y autor declarados. M7lc1UVf-VE devolvió Google for Developers. El cruce por ID con recibos públicos procesados se probó con datos simulados. | 0 |
+
+En Radar se configura un país por canal y se desactiva con OFF. Se consulta al activar y después cada hora mientras el servicio esté en marcha. La cola y las cuotas pueden aplazar la ejecución. Una captura temporal de US devolvió 10 temas. Desde la segunda captura se comparan los temas con la anterior.
+
+Resultados admite informes diarios autorizados. La memoria vincula el resumen a la tarea reservada. SEO propone volver a probar el tipo de pieza con mayor media de vistas por día observado entre aquellos con al menos dos piezas aprobadas. Se excluyen las fechas anteriores a la reserva. Las muestras son descriptivas y no demuestran causalidad.
+
+Quedan 36 puntos en las condiciones 01–06, 12–15, 17–19, 21–23 y 25–26 de la tabla histórica. Para repetir las pruebas locales se usan los comandos del final de esta página sin el parámetro --live-readonly.
+
 # MonSEO 0.4.0 · evidencia de aceptación local
 
 El 15 de diciembre de 2026 se activó 0.4.0 en 127.0.0.1 con puerto 8766. La base v1 original tenía cero canales y cero tareas. La v2 conserva esos totales. Los proyectos, medios, trabajos y demás secciones de state.json coincidieron con la copia inmediatamente posterior al reinicio. Se comprobó el avance del heartbeat. Las pruebas que crean registros usaron almacenamiento temporal.

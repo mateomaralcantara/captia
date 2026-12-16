@@ -41,24 +41,29 @@ def plan(engine, c, ch, d, mission, stamp, tools):
     mode = d.get("mode")
     if mode not in ("supervised", "local"):
         raise ValueError("Autonomía inválida")
-    if (
-        engine.stop(c)
-        or c.execute(
-            "SELECT count(*) FROM tasks WHERE status IN ('running','queued')"
-        ).fetchone()[0]
-        > 22
-    ):
-        raise ValueError("Cola pausada o sin espacio para tres pasos")
+    requirements = {"seo":"brief", "brief":"rank", "rank":None}
+    goal = d.get("goal","seo")
+    if goal not in requirements:
+        raise ValueError("Objetivo desconocido")
+    route = []
+    while goal:
+        route.insert(0,goal)
+        goal = requirements[goal]
+    if engine.stop(c) or c.execute(
+        "SELECT count(*) FROM tasks WHERE status IN ('queued','running','waiting')"
+    ).fetchone()[0] > 50 - len(route):
+        raise ValueError("Pausa o límite de espera alcanzado")
+    status = "waiting" if active(c) + len(route) > 25 else "queued"
     parent = None
-    for tool in ("rank", "brief", "seo"):
+    for tool in route:
         task = uuid.uuid4().hex
         payload = {"opportunity": opportunity["id"]}
         if tool == "seo":
             payload = {"brief_task": parent}
         c.execute(
             """INSERT INTO tasks(id,channel,tool,agent,input,status,created,request_id)
-                    VALUES (?,?,?,?,?,'queued',?,?)""",
-            (task, ch, tool, tools[tool][0], json.dumps(payload), stamp, task),
+                    VALUES (?,?,?,?,?,?,?,?)""",
+            (task, ch, tool, tools[tool][0], json.dumps(payload), status, stamp, task),
         )
         c.execute(
             "INSERT INTO steps VALUES (?,?,?,?,?)",
@@ -312,3 +317,43 @@ def inspect_video(engine, identifier):
         }
     finally:
         engine.lock.release()
+
+
+def active(c):
+    return c.execute("SELECT count(*) FROM tasks WHERE status IN ('queued','running')").fetchone()[0]
+
+
+def replan(engine, c):
+    # Recalcular toda la cadena, incluso si se revoca una aprobación del abuelo.
+    rows = c.execute("""
+        SELECT s.*,t.status FROM steps s JOIN tasks t ON t.id=s.task
+        WHERE t.status IN ('waiting','queued')
+        ORDER BY s.priority DESC,s.rowid
+    """).fetchall()
+    ready = []
+    for row in rows:
+        parent = row["parent"]
+        reason = None
+        while parent:
+            dep = c.execute("""
+                SELECT t.status,a.decision,s.parent FROM tasks t
+                JOIN steps s ON s.task=t.id LEFT JOIN approvals a ON a.task=t.id
+                WHERE t.id=?
+            """,(parent,)).fetchone()
+            if dep["status"] != "done" or dep["decision"] == "rejected" or (
+                row["supervised"] and dep["decision"] != "approved"
+            ):
+                reason = parent + " " + (dep["decision"] or dep["status"])
+                break
+            parent = dep["parent"]
+        if reason is None:
+            ready.append(row)
+        elif row["status"] == "queued":
+            c.execute("UPDATE tasks SET status='waiting' WHERE id=?", (row["task"],))
+            engine.event(c,row["task"],"waiting",reason)
+    slots = 25 - active(c) + sum(r["status"]=="queued" for r in ready)
+    for index,row in enumerate(ready):
+        target = "queued" if index < slots else "waiting"
+        if row["status"] != target:
+            c.execute("UPDATE tasks SET status=? WHERE id=?", (target,row["task"]))
+            engine.event(c,row["task"],target,"Capacidad y prioridad")
