@@ -1,3 +1,7 @@
+## Fase 3 · trabajo parcial · 68/100 locales
+
+15 · POST local /api/monseo/assign recibe channel, hypothesis, origin, days y pairs con 2 a 16 pares de reservas de igual fecha por par. Devuelve asignación aleatoria A/B persistente. evaluate informa diferencias pareadas, error estándar y valor p bilateral por enumeración de signos bajo la hipótesis nula de ausencia de efecto. Solo interpreta la asignación si las exposiciones respetan el protocolo. python -m unittest test_monseo_studies comprueba el cálculo con datos de prueba. Sin exposición observada, no se acredita. Siguen pendientes 12, 13 y 19. No se despacharon publicaciones ni se borraron datos.
+
 ## Fase 2 · trabajo parcial · 68/100 locales
 
 17 · POST local /api/monseo/cohort con channel, hypothesis, origin, days y listas A y B de IDs de reservas futuras. Exige igual campaña, fechas y tamaños. Cada reserva queda vinculada al protocolo y no se puede liberar mientras exista ese vínculo. POST /api/monseo/evaluate con channel e id calcula vistas diarias por pieza y diferencia B menos A solo con días UTC completos y evidencia del origen previsto. Repetir python -m unittest test_monseo_studies. Pruebas de contrato en memoria, sin puntos. 04, 06 y 14 siguen pendientes de corpus, observaciones y acceso oficial autorizado. El estado consultado en 8766 no contenía reservas ni resultados.

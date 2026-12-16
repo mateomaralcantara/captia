@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import monseo_tools as EXTRA
 import monseo_ops as ops
 import monseo_research as research
+import monseo_ab as ab
 import monseo_studies as studies
 VERSION='0.5.0'
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -64,7 +65,7 @@ class Engine:
             if version<2 and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone():
                 from monseo_backup import copy_database
                 copy_database(self.path,self.path.with_name('pre-v2-'+ident()+'.sqlite3'))
-            c.executescript('BEGIN IMMEDIATE;'+SCHEMA+ops.SCHEMA+studies.SCHEMA)
+            c.executescript('BEGIN IMMEDIATE;'+SCHEMA+ops.SCHEMA+studies.SCHEMA+ab.SCHEMA)
             c.execute('PRAGMA user_version=2')
             c.execute("INSERT OR IGNORE INTO settings VALUES ('stop','0')")
             for f in registry:
@@ -163,10 +164,12 @@ class Engine:
                     elif re.fullmatch('[A-Z]{2}',geo):
                         c.execute('INSERT OR REPLACE INTO watches VALUES (?,?,?)',(ch,geo,time.time()))
                     else: raise ValueError('País inválido')
+                elif a=='assign':
+                    return ab.assign(c,ch,i,t,d,txt,studies.register)
                 elif a=='cohort':
                     studies.register(c,ch,i,t,d,txt)
                 elif a=='evaluate':
-                    return studies.evaluate(c,self.scoped(c,'studies',d.get('id'),ch))
+                    return ab.uncertainty(c,studies.evaluate(c,self.scoped(c,'studies',d.get('id'),ch)))
                 elif a=='trace':
                     task=self.scoped(c,'tasks',d.get('task'),ch)
                     chain=[]
