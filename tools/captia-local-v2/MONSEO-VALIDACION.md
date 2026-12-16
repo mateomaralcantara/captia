@@ -1,3 +1,7 @@
+## Fase 2 · trabajo parcial · 68/100 locales
+
+17 · POST local /api/monseo/cohort con channel, hypothesis, origin, days y listas A y B de IDs de reservas futuras. Exige igual campaña, fechas y tamaños. Cada reserva queda vinculada al protocolo y no se puede liberar mientras exista ese vínculo. POST /api/monseo/evaluate con channel e id calcula vistas diarias por pieza y diferencia B menos A solo con días UTC completos y evidencia del origen previsto. Repetir python -m unittest test_monseo_studies. Pruebas de contrato en memoria, sin puntos. 04, 06 y 14 siguen pendientes de corpus, observaciones y acceso oficial autorizado. El estado consultado en 8766 no contenía reservas ni resultados.
+
 ## Fase 1 · candidato aislado sobre 0.5.0
 
 03 · +2 locales. Plan según objetivo, espera persistente y reevaluación de antecesores, capacidad y prioridad al seleccionar trabajo. El fallo libera plazas para otras ramas. El reintento requiere intervención. Desde tools/captia-local-v2 ejecutar python -m unittest test_monseo.TestEngine.test_goal test_monseo.TestEngine.test_overflow test_monseo.TestEngine.test_replan test_monseo.TestEngine.test_supervision test_monseo.TestEngine.test_cancel_priority test_monseo.TestEngine.test_trace.
