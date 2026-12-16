@@ -17,6 +17,8 @@ def check(url, folder):
             return json.load(response)
 
     state = get("state")
+    with urllib.request.urlopen(url + "/api/health?monseo=1", timeout=3) as response:
+        assert json.load(response)["monseo"] == {"healthy": True, "stalled": []}
     assert Path(state["health"]["data"]).resolve() == (folder / "db").resolve()
 
     def post(action, data):

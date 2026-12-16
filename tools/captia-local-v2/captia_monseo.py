@@ -5,7 +5,8 @@ from contextlib import contextmanager
 
 import monseo_tools as EXTRA
 import monseo_ops as ops
-VERSION='0.4.0'
+import monseo_research as research
+VERSION='0.5.0'
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def ident(): return uuid.uuid4().hex
 def dump(x): return json.dumps(x,ensure_ascii=False,allow_nan=False)
@@ -24,7 +25,11 @@ TOOLS={
  'experiment':('20-04','Evaluación descriptiva'), 'local_draft':('10-01','Borrador Ollama local'),
  'workflow':('30-01','Flujo editorial: ranking → brief → revisión SEO')}
 TOOLS.update({k:(v['agent'],v['name']) for k,v in EXTRA.SPECS.items()})
+TOOLS.update({'audit_'+a:(a,'Extraer evidencia de '+field) for a,field in research.FOCUS.items()})
+TOOLS.update(viralcine=('17-05','Plano ViralCine a SEO'), verify_video=('19-04','Comprobar video público YouTube'))
 SCHEMA='''
+CREATE TABLE IF NOT EXISTS watches(channel TEXT PRIMARY KEY REFERENCES channels(id), geo TEXT, due REAL);
+
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS families(id TEXT PRIMARY KEY,name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,family TEXT NOT NULL REFERENCES families(id),name TEXT NOT NULL,tools TEXT NOT NULL);
@@ -47,6 +52,9 @@ class Engine:
         self.wake=threading.Event(); self.closed=False
         self.workers=min(2,max(1,(os.cpu_count() or 1)//2))
         self.heartbeat=None
+        self.pulses={i:time.monotonic() for i in range(self.workers if worker else 0)}
+        self.next_scan=0
+        self.scan_lock=threading.Lock()
         self.last_error=None
         with self.db() as c:
             version=c.execute('PRAGMA user_version').fetchone()[0]
@@ -67,7 +75,7 @@ class Engine:
                     self.event(c,r['id'],'recovered','Reanudación de cálculo local')
                     continue
                 c.execute("UPDATE tasks SET status='review',error='Interrupción: revisar antes de reintentar',finished=? WHERE id=?",(now(),r['id'])); self.event(c,r['id'],'recovered','Sin repetición automática')
-        for _ in range(self.workers if worker else 0): threading.Thread(target=self.loop,daemon=True,name='monseo-worker').start()
+        for i in self.pulses: threading.Thread(target=self.loop,args=(i,),daemon=True,name='monseo-worker').start()
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=8); c.row_factory=sqlite3.Row
@@ -100,7 +108,8 @@ class Engine:
             s['steps']=[dict(x) for x in c.execute("SELECT s.*,t.channel,t.tool,t.status FROM steps s JOIN tasks t ON t.id=s.task ORDER BY s.rowid DESC LIMIT 600")]
             s['calendar']=[dict(x) for x in c.execute("SELECT r.*,a.decision FROM calendar r JOIN approvals a ON a.task=r.task ORDER BY slot")]
             s['insights']=list(ops.insights(c))
-            s['health']={'heartbeat':self.heartbeat,'last_error':self.last_error,'bytes':self.path.stat().st_size,
+            s['watches']=self.rows(c,'watches')
+            s['health']={**self.health(),'heartbeat':self.heartbeat,'last_error':self.last_error,'bytes':self.path.stat().st_size,
                          'ollama_tokens':c.execute("SELECT sum(json_extract(output,'$.tokens')) FROM tasks WHERE tool='local_draft' AND json_valid(output)").fetchone()[0]}
             s['agents']=[{**dict(r),'tools':json.loads(r['tools'])} for r in c.execute('SELECT * FROM agents ORDER BY id')]
             s['families']=[dict(r) for r in c.execute('SELECT * FROM families ORDER BY id')]
@@ -145,12 +154,21 @@ class Engine:
                 self.event(c,r['id'],a,'Acción humana'); return {'id':r['id']}
             else:
                 ch=d.get('channel'); self.channel(c,ch)
-                if a=='mission':
+                if a=='watch':
+                    geo=txt(d.get('geo'),3).upper()
+                    if geo=='OFF':
+                        c.execute('DELETE FROM watches WHERE channel=?',(ch,))
+                    elif re.fullmatch('[A-Z]{2}',geo):
+                        c.execute('INSERT OR REPLACE INTO watches VALUES (?,?,?)',(ch,geo,time.time()))
+                    else: raise ValueError('País inválido')
+                elif a=='mission':
                     ops.plan(self,c,ch,d,i,t,TOOLS)
                 elif a=='reserve':
                     ops.reserve(self,c,ch,d,i,txt)
                 elif a=='report':
                     ops.report(self,c,ch,d,txt,number)
+                    entry=self.scoped(c,'calendar',d['reservation'],ch)
+                    c.execute('INSERT INTO memory VALUES (?,?,?,?,?,?)',(i,ch,'estratégica',dump(research.strategy(c,ch)),entry['task'],t))
                 elif a=='release':
                     entry=self.scoped(c,'calendar',d.get('id'),ch)
                     c.execute('DELETE FROM calendar WHERE id=?',(entry['id'],))
@@ -189,6 +207,15 @@ class Engine:
                     if c.execute("SELECT count(*) FROM tasks WHERE status IN ('queued','running')").fetchone()[0]>=25: raise ValueError('Cola máxima 25 tareas')
                     inp=EXTRA.prepare(self,c,ch,tool,d) if tool in EXTRA.SPECS else {}
                     if tool in ('rank','brief','workflow','local_draft'): inp['opportunity']=self.scoped(c,'opportunities',d.get('opportunity'),ch)['id']
+                    if tool.startswith('audit_'): inp={'text':txt(d.get('text'),12000)}
+                    if tool=='viralcine':
+                        if d.get('authorized') is not True: raise ValueError('Se requiere autorización')
+                        inp=research.shot(txt(d.get('shot'),100000))
+                    if tool=='verify_video':
+                        video=txt(d.get('video'),11)
+                        if not re.fullmatch('[a-zA-Z0-9_-]{11}',video) or d.get('authorized') is not True:
+                            raise ValueError('Se requiere ID público autorizado')
+                        inp=dict(video=video,author=txt(d.get('author')))
                     if tool=='radar':
                         geo=txt(d.get('geo'),2).upper()
                         if not re.fullmatch('[A-Z]{2}',geo): raise ValueError('Código de país inválido')
@@ -209,6 +236,22 @@ class Engine:
         inp=json.loads(r['input']); ch=r['channel']; tool=r['tool']
         with self.db() as c:
             profile=self.channel(c,ch)
+            if tool.startswith('audit_'):
+                agent=r['agent']
+                evidence=research.audit(agent,inp['text'])
+                if agent.startswith('12-'):
+                    title,_,desc=inp['text'].partition('\n')
+                    plan=research.seo(c,ch,title,desc)
+                    index=int(agent[-1])-1
+                    if index<4:
+                        platform=list(research.PLATFORMS)[index]
+                        plan['proposals']={platform:plan['proposals'][platform]}
+                    evidence.update(plan)
+                if agent.startswith(('26-','27-')):
+                    evidence['observed_results']=research.strategy(c,ch)
+                return evidence
+            if tool=='viralcine':
+                return dict(shot=inp,**research.seo(c,ch,inp['title'],profile['niche']))
             if tool in EXTRA.SPECS: return EXTRA.execute(self,c,r,profile,inp)
             if tool in ('rank','brief','workflow','local_draft'):
                 o=self.scoped(c,'opportunities',inp['opportunity'],ch); src=self.scoped(c,'sources',o['source'],ch)
@@ -227,13 +270,29 @@ class Engine:
                     prior=self.scoped(c,'tasks',inp['brief_task'],ch)
                     brief=json.loads(prior['output'])
                     inp={'title':brief['tema'],'description':brief['evidencia_declarada']}
-                return {'title_length':len(inp['title']),'description_length':len(inp['description']),'warnings':(['Título superior a 100 caracteres (límite configurado para YouTube)'] if len(inp['title'])>100 else [])+(['Descripción vacía'] if not inp['description'].strip() else []),'not_ranking_prediction':True,'human_checks':['Exactitud','Derechos','Relevancia','Política de plataforma']}
+                return {**research.seo(c,ch,inp['title'],inp['description']),'title_length':len(inp['title']),'description_length':len(inp['description']),'warnings':(['Título superior a 100 caracteres (límite configurado para YouTube)'] if len(inp['title'])>100 else [])+(['Descripción vacía'] if not inp['description'].strip() else []),'not_ranking_prediction':True,'human_checks':['Exactitud','Derechos','Relevancia','Política de plataforma']}
             elif tool=='metrics':
                 rows=c.execute('SELECT period,value,origin FROM metrics WHERE channel=? AND metric=? ORDER BY period DESC LIMIT 2',(ch,inp['metric'])).fetchall()
                 if len(rows)<2: return {'status':'insufficient_data','n':len(rows)}
                 a,b=map(dict,rows); return {'latest':a,'previous':b,'delta':a['value']-b['value'],'relative_pct':None if b['value']==0 else (a['value']-b['value'])/abs(b['value'])*100,'warning':'Comparación descriptiva; comprobar periodos equivalentes y procedencia'}
             elif tool=='experiment':
                 e=self.scoped(c,'experiments',inp['experiment'],ch); return {'experiment':e,'delta':e['variant']-e['baseline'],'winner':None,'warning':'No hay datos de varianza ni asignación aleatoria; no inferir causalidad o significancia'}
+        if tool=='verify_video':
+            url='https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D'+inp['video']
+            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+            with opener.open(url,timeout=12) as response:
+                meta=json.loads(response.read(65536))
+            if meta.get('provider_name')!='YouTube' or meta.get('type')!='video':
+                raise ValueError('Respuesta inesperada')
+            public=[]
+            for task in self.publisher().get('tasks',[]):
+                if (task.get('platform')=='youtube' and task.get('status')=='uploaded'
+                        and task.get('remote_id')==inp['video']):
+                    for receipt in ops.receipts({'tasks':[task]}):
+                        if receipt.get('privacy')=='public' and receipt.get('uploadStatus')=='processed':
+                            public.append(receipt)
+            return dict(**inp,publisher_receipts=public,checked=now(),title=meta['title'],observed_author=meta['author_name'],
+                        author_matches=meta['author_name']==inp['author'],source=url)
         if tool=='radar':
             import xml.etree.ElementTree as ET
             url='https://trends.google.com/trending/rss?geo='+inp['geo']
@@ -267,16 +326,47 @@ class Engine:
             with self.db() as c:
                 c.execute('BEGIN IMMEDIATE'); status='review' if self.stop(c) else 'done'; c.execute('UPDATE tasks SET status=?,output=?,finished=? WHERE id=?',(status,dump(result),now(),r['id'])); self.event(c,r['id'],status,'Resultado interno; no publicación')
                 if status=='done':
+                    if r['tool']=='radar':
+                        result['comparison']=ops.topics(c,r['channel'],json.loads(r['input'])['geo'])
+                        c.execute('UPDATE tasks SET output=? WHERE id=?',(dump(result),r['id']))
                     kind={'experiment':'experimentos','experiment_history':'experimentos','brief':'editorial',
                           'keywords':'semántica','share_history':'estratégica','radar':'episódica'}.get(r['tool'],'operativa')
                     c.execute('INSERT INTO memory VALUES (?,?,?,?,?,?)',(ident(),r['channel'],kind,dump(result)[:12000],r['id'],now()))
         except Exception as e:
             with self.db() as c: c.execute("UPDATE tasks SET status='error',error=?,finished=? WHERE id=?",(str(e)[:500],now(),r['id'])); self.event(c,r['id'],'error',type(e).__name__)
         return True
-    def loop(self):
+    def health(self):
+        stalled=[i for i,pulse in self.pulses.items() if time.monotonic()-pulse>120]
+        return dict(stalled=stalled,healthy=bool(self.pulses) and not stalled)
+
+    def schedule(self):
+        stamp=time.time()
+        with self.db() as c:
+            if self.stop(c): return
+            row=c.execute('SELECT * FROM watches WHERE due<=? ORDER BY due LIMIT 1',(stamp,)).fetchone()
+        if not row: return
+        try:
+            self.action('enqueue',dict(channel=row['channel'],tool='radar',geo=row['geo'],
+                        request_id='watch-'+row['channel']+'-'+row['geo']+'-'+str(int(row['due']))))
+            delay=3600
+        except ValueError as exc:
+            delay=300
+            with self.db() as c: self.event(c,None,'watch.deferred',exc)
+        with self.db() as c:
+            c.execute('UPDATE watches SET due=? WHERE channel=? AND geo=? AND due=?',
+                      (stamp+delay,row['channel'],row['geo'],row['due']))
+
+    def loop(self,index):
         while not self.closed:
             try:
                 self.heartbeat=now()
+                self.pulses[index]=time.monotonic()
+                if time.monotonic()>=self.next_scan and self.scan_lock.acquire(False):
+                    try:
+                        self.next_scan=time.monotonic()+15
+                        self.schedule()
+                    finally:
+                        self.scan_lock.release()
                 if self.once(): continue
             except Exception as exc:
                 self.last_error=(now(),type(exc).__name__)

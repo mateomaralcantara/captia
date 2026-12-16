@@ -376,7 +376,10 @@ class Handler(BaseHTTPRequestHandler):
             if p in ('/','/captia-prototipo.html'):
                 b=(ROOT/'captia-prototipo.html').read_bytes().replace(b'</header>',b'<a href="/monseo" style="color:#45e3cb;font-weight:700">MonSEO</a></header>',1).replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/api/health':
-                self.reply(200, {'service': 'CAPTIA LOCAL', 'ffmpeg': bool(FFMPEG and FFPROBE)})
+                health={'service': 'CAPTIA LOCAL', 'ffmpeg': bool(FFMPEG and FFPROBE)}
+                if urlsplit(self.path).query=='monseo=1':
+                    health['monseo']=MONSEO._ENGINE.health() if MONSEO._ENGINE else {'healthy':False}
+                self.reply(200,health)
             elif p=='/api/clipper-pro/upload':
                 self.reply(200,{'sha256':True})
             elif p=='/lab-pro':

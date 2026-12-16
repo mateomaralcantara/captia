@@ -55,6 +55,55 @@ class TestEngine(unittest.TestCase):
     def tasks(self):
         return self.e.snapshot()["tasks"][::-1]
 
+    def test_profiles_parallel(self):
+        self.e.workers=2
+        fields=list(m.research.FOCUS.items())
+        for start in range(0,150,25):
+            for agent,field in fields[start:start+25]:
+                self.act('enqueue',tool='audit_'+agent,text='Documento\n'+field,request_id=agent)
+            with ThreadPoolExecutor(4) as pool:
+                while any(list(pool.map(lambda _:self.e.once(),range(4)))):
+                    pass
+        rows=self.tasks()
+        self.assertEqual({r['agent'] for r in rows},set(m.research.FOCUS))
+        for r in rows:
+            self.assertEqual(r['status'],'done')
+            result=json.loads(r['output'])
+            self.assertEqual(result['evidence'][0]['line'],2)
+            if r['agent']=='12-02':
+                self.assertEqual(list(result['proposals']),['instagram'])
+        self.assertFalse(m.research.audit('28-02','sin información')['evidence'])
+
+    def test_watch_health(self):
+        self.act('watch',geo='DO')
+        self.e.action('stop',dict(enabled=True))
+        self.e.schedule()
+        self.assertFalse(self.tasks())
+        self.e.action('stop',dict(enabled=False))
+        self.e.schedule()
+        self.e.schedule()
+        self.assertEqual(len(self.tasks()),1)
+        self.act('watch',geo='OFF')
+        self.assertFalse(self.e.snapshot()['watches'])
+        self.e.pulses={0:time.monotonic(),1:time.monotonic()-121}
+        self.assertEqual(self.e.health(),dict(healthy=False,stalled=[1]))
+
+    def test_remote_readonly(self):
+        payload=dict(video='abcdefghijk',author='Canal',tool='verify_video',request_id='verify')
+        with self.assertRaises(ValueError):
+            self.act('enqueue',**payload)
+        self.act('enqueue',authorized=True,**payload)
+        task=dict(id='receipt',platform='youtube',remote_id=payload['video'],status='uploaded',
+                  metrics=json.dumps(dict(privacy='public',uploadStatus='processed',checked='today')))
+        self.e.publisher=lambda:dict(tasks=[task,dict(task,status='review')])
+        with patch('urllib.request.build_opener') as opener:
+            opener.return_value.open.return_value.__enter__.return_value.read.return_value=json.dumps(
+                dict(provider_name='YouTube',type='video',author_name='Canal',title='Clip'))
+            self.e.once()
+        result=json.loads(self.tasks()[0]['output'])
+        self.assertTrue(result['author_matches'])
+        self.assertEqual(len(result['publisher_receipts']),1)
+
     def test_registry_capacity(self):
         start = time.perf_counter()
         for platform, count in zip(
@@ -67,7 +116,7 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(
             (len(s["families"]), len(s["agents"]), len(s["channels"])), (30, 150, 220)
         )
-        self.assertEqual(sum(bool(x["tools"]) for x in s["agents"]), 41)
+        self.assertEqual(sum(bool(x["tools"]) for x in s["agents"]), 150)
         print("220 perfiles + snapshot (s)", round(time.perf_counter() - start, 3))
 
     def test_supervision(self):
@@ -204,6 +253,14 @@ class TestEngine(unittest.TestCase):
             "reserve", task=second, slot="2099-01-01T14:15", campaign="Arte", priority=1
         )
         self.act("report", authorized=True, **{**report, "reservation": key2})
+        with self.e.db() as c:
+            self.assertFalse(m.research.strategy(c,self.ch))
+            c.execute("UPDATE calendar SET slot=replace(slot,'2099','2019')")
+            learned=m.research.seo(c,self.ch,'Arte','Arte local')
+            self.assertEqual(learned['next_test'],'brief')
+            self.assertEqual(learned['history'][0]['pieces'],2)
+            self.assertEqual(len(set(learned['proposals'].values())),4)
+            c.rollback()
         groups = m.ops.campaign_summary
         with self.e.db() as c:
             self.assertTrue(all(g["pieces"] == 2 for g in groups(c, self.ch)))

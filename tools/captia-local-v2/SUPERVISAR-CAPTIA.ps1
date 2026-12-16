@@ -44,7 +44,7 @@ function Get-ServiceHealth($Spec, $Listeners) {
     try {
         $Response = Invoke-RestMethod -Uri $Spec.probe -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
         switch ($Spec.id) {
-            'local' { if ($Response.service -ceq 'CAPTIA LOCAL' -and $Response.ffmpeg -eq $true) { return 'operational' } }
+            'local' { if ($Response.PSObject.Properties['monseo'] -and $Response.monseo.healthy -eq $false) { return 'monseo-stalled' }; if ($Response.service -ceq 'CAPTIA LOCAL' -and $Response.ffmpeg -eq $true) { return 'operational' } }
             'wab' { if ($Response.service -ceq 'CAPTIA WAB' -and $Response.version -eq 4) { return 'operational' } }
             'ollama' { if ($Response.version -is [string] -and $Response.version -match '^\d+\.\d+\.\d+') { return 'operational' } }
         }
@@ -127,7 +127,7 @@ try {
         $Wab = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])wab\.py(?:[\s"]|$)' })
         $Ollama = @($Processes | Where-Object Name -eq 'ollama.exe')
         $Specs = @(
-                @{ id = 'local'; processes = $Local; ports = @($LocalPort); probe = "http://127.0.0.1:$LocalPort/api/health" },
+                @{ id = 'local'; processes = $Local; ports = @($LocalPort); probe = "http://127.0.0.1:$LocalPort/api/health?monseo=1" },
                 @{ id = 'connect'; processes = $Connect; ports = @() },
                 @{ id = 'wab'; processes = $Wab; ports = @($LanPort, $WabPort); probe = "http://127.0.0.1:$WabPort/health" },
                 @{ id = 'ollama'; processes = $Ollama; ports = @(11434); probe = 'http://127.0.0.1:11434/api/version' },
