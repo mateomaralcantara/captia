@@ -108,6 +108,36 @@ def main():
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{server.server_port}/monseo")
             page.wait_for_selector("#view h1")
+            import sys
+            if "--keyboard" in sys.argv:
+                assert page.get_by_role("combobox",name="Perfil estratégico").count()==1
+                tab = page.locator('[data-page="missions"]')
+                group = tab.locator("xpath=..")
+                if not group.evaluate("d=>d.open"):
+                    group.locator("summary").press("Enter")
+                tab.press("Enter")
+                assert tab.get_attribute("aria-current")=="page"
+                assert page.evaluate("document.activeElement.tagName")=="H1"
+                page.keyboard.press("Tab")
+                assert page.evaluate("document.activeElement.name")=="opportunity"
+                goal=page.locator('select[name="goal"]')
+                goal.press("End")
+                assert goal.input_value()=="rank"
+                with page.expect_response("**/api/monseo/mission") as response:
+                    page.locator("#view form button").first.press("Enter")
+                assert response.value.ok and len(fixture.tasks())==1
+                change=page.get_by_role("button",name="Cambiar prioridad",exact=False)
+                previous=change.inner_text()
+                with page.expect_response("**/api/monseo/reprioritize") as response:
+                    change.press("Enter")
+                assert response.value.ok
+                page.get_by_role("button",name=previous,exact=True).wait_for(state="detached")
+                assert change.inner_text()!=previous
+                assert not errors,errors
+                print("Keyboard mission and priority OK")
+                browser.close()
+                server.shutdown()
+                return
             tabs = page.locator("aside button")
             for i in range(tabs.count()):
                 tabs.nth(i).evaluate("b=>b.click()")

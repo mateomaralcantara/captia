@@ -1,3 +1,13 @@
+## Fase 4 · candidato sin activar · 16 condiciones pendientes
+
+Servicio 0.5.0 en 8766 con 64/100. Candidato aislado con 68/100 en la rúbrica local por 03 y 05. Faltan 01, 18, 04, 06, 14, 17, 12, 13, 15, 19, 02, 21, 22, 23, 25 y 26. Ninguna fase cerrada. No fusionar ni instalar los commits intermedios por separado.
+
+El servicio carga el HTML en cada petición. Durante el desarrollo pudo mostrar controles incompatibles. Se restituyó monseo.html de 019c2f4 y se comprobó que el servicio sano ya no entrega reprioritize. El motor candidato requiere monseo_candidate.html, monseo_studies.py y monseo_ab.py además de los componentes previos. Un reinicio desde este directorio puede cargar el candidato. No se hizo una activación ni se verificó compatibilidad con main.
+
+Desde tools/captia-local-v2 ejecutar los seis casos de fase 1 junto con test_monseo_studies y test_monseo.TestEngine.test_parallel. Pasaron 10 pruebas. python monseo_browser_check.py --keyboard verificó en Chromium aislado etiqueta del perfil, navegación con Enter, foco en encabezado, Tab, selección de ranking, creación de un paso y cambio visible de prioridad. No cubre todos los controles ni un lector de pantalla.
+
+python monseo_measure.py requiere psutil. Una ejecución local en base temporal midió 78,125 ms de CPU de proceso, 81,8033 ms transcurridos y RSS de 30 253 056 a 30 466 048 bytes entre pasos. Ranking, brief y SEO sin coste de API. No mide picos entre muestras, energía ni costes por misión concurrente. Sin acreditación. Quedan pendientes la auditoría de despliegues y permisos, revisión integral de seguridad y recuperación prolongada.
+
 ## Fase 3 · trabajo parcial · 68/100 locales
 
 15 · POST local /api/monseo/assign recibe channel, hypothesis, origin, days y pairs con 2 a 16 pares de reservas de igual fecha por par. Devuelve asignación aleatoria A/B persistente. evaluate informa diferencias pareadas, error estándar y valor p bilateral por enumeración de signos bajo la hipótesis nula de ausencia de efecto. Solo interpreta la asignación si las exposiciones respetan el protocolo. python -m unittest test_monseo_studies comprueba el cálculo con datos de prueba. Sin exposición observada, no se acredita. Siguen pendientes 12, 13 y 19. No se despacharon publicaciones ni se borraron datos.

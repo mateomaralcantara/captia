@@ -424,7 +424,7 @@ def route(h,p,write,data,root,publisher,media,lock):
     if p!='/monseo' and not p.startswith('/api/monseo/'): return False
     try:
         if p=='/monseo' and not write:
-            b=(Path(root)/'monseo.html').read_bytes(); h.send_response(200); h.send_header('Content-Type','text/html; charset=utf-8'); h.send_header('Cache-Control','no-store'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"); h.send_header('Content-Length',str(len(b))); h.end_headers(); h.wfile.write(b)
+            b=(Path(root)/'monseo_candidate.html').read_bytes(); h.send_response(200); h.send_header('Content-Type','text/html; charset=utf-8'); h.send_header('Cache-Control','no-store'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"); h.send_header('Content-Length',str(len(b))); h.end_headers(); h.wfile.write(b)
         elif p=='/api/monseo/state' and not write: h.reply(200,get_engine(data,root,publisher,media,lock).snapshot())
         elif write and p.startswith('/api/monseo/'):
             h.reply(200,{'result':get_engine(data,root,publisher,media,lock).action(p.rsplit('/',1)[-1],h.body())})
