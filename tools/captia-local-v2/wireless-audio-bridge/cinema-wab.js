@@ -41,9 +41,9 @@
     };
     const groups = new Map();
     for (const mode of ['video', 'audio', 'audiovisual']) {
-        const group = document.createElement('section');
-        group.className = 'panel';
-        const title = document.createElement('h3');
+        const group = document.createElement('details');
+        group.className = 'recorder-fold';
+        const title = document.createElement('summary');
         title.textContent = modes[mode];
         const button = document.createElement('button');
         button.type = 'button';
