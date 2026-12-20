@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
  const root=document.getElementById('av'), desk=document.getElementById('captia-cloud-context')
  const wait=ms=>new Promise(r=>setTimeout(r,ms))
  function el(tag,text='',parent=root){
@@ -32,7 +32,8 @@
  }
  async function stats(pc,v){
    let result=pc.connectionState==='connected'?'En línea':'Desconectado · '+pc.iceConnectionState
-   for(const r of (await pc.getStats()).values()){
+   const stats=await pc.getStats()
+   for(const r of stats.values()){
      if(r.type==='candidate-pair' && r.nominated)result+=' · RTT '+Math.round(1000*r.currentRoundTripTime)+' ms'
      if(r.framesPerSecond)result+=' · '+v.videoWidth+'×'+v.videoHeight+' · '+r.framesPerSecond+' FPS'
    }
@@ -45,7 +46,7 @@
    for(const label of ['Cámara y micrófono','Cámara','Micrófono'])el('option',label,mode)
    for(const label of ['Trasera','Frontal'])el('option',label,face)
    const video=preview(root),info=el('p')
-   let stream,pc,generation,approved=false
+   let stream,pc,generation,approved=false,offlineSince=0
    function stop(){
      stream?.getTracks().forEach(t=>t.stop())
      stream=null
@@ -73,6 +74,17 @@
        approved=d.state==='active'
        start.disabled=!approved
        status.textContent=d.id.slice(0,8)+' · '+(approved?'Autorizado':'Compara el identificador con Cinema y confirma allí')
+       if(pc?.connectionState==='disconnected')offlineSince ||= Date.now()
+       else offlineSince=0
+       if(stream && generation===d.generation && generation &&
+          (pc?.connectionState==='failed' || pc?.connectionState==='closed' ||
+           (offlineSince && Date.now()-offlineSince>6000))){
+         await api('restart',{generation})
+         pc.close()
+         pc=null
+         generation=null
+         continue
+       }
        if(stream && d.sdp && generation!==d.generation){
          pc?.close()
          pc=new RTCPeerConnection({iceServers:d.iceServers})
@@ -94,7 +106,7 @@
    const id=d.id,key='cloud-'+id,box=el('article')
    el('strong',id.slice(0,8),box)
    const info=el('span','',box),v=preview(box)
-   let pc,generation,created,recorder
+   let pc,generation,created,recorder,mixed=false
    const stream=new MediaStream()
    v.srcObject=stream
    button('Revocar',async()=>{await api('revoke',{id});close()},box)
@@ -104,7 +116,7 @@
      pc=null
      if(typeof streams!=='undefined' && streams[key])disconnect(key)
      stream.getTracks().forEach(t=>stream.removeTrack(t))
-     for(const k of ['cam1','cam2'])if(typeof videos!=='undefined' && videos[k]?.dataset.cloud===key){videos[k].remove();delete videos[k]}
+     if(!pc && !box.isConnected)for(const k of ['cam1','cam2'])if(typeof videos!=='undefined' && videos[k]?.dataset.cloud===key){videos[k].remove();delete videos[k]}
    }
    if(d.state==='pending'){
      button('Confirmar '+id.slice(0,8),()=>api('approve',{id}),box)
@@ -130,6 +142,7 @@
        if(!nodes[key]){streams[key]=new MediaStream(stream.getAudioTracks().map(t=>t.clone()));linkAudio(key,streams[key]);gain.oninput()}
        const gate=nodes[key].recordGate.gain
        gate.value=1-gate.value
+       mixed=Boolean(gate.value)
        info.title=gate.value?'Incluido':'Silenciado'
      },box)
      button('Monitor',()=>{v.muted=!v.muted;return v.play()},box)
@@ -148,13 +161,24 @@
        iso.textContent='Finalizar ISO'
      },box)
    }
-   return {state:d.state,remove(){close();box.remove()},async tick(row){
+   return {state:d.state,remove(){box.remove();close()},async tick(row){
      if(row.state!=='active')return
-     if(!pc || pc.connectionState==='failed' || (pc.connectionState!=='connected' && Date.now()-created>30000)){
+     if(!pc || !row.generation || pc.connectionState==='closed' || pc.connectionState==='failed' || (pc.connectionState!=='connected' && Date.now()-created>30000)){
        close()
        const cfg=await api('poll',{id})
        pc=new RTCPeerConnection({iceServers:cfg.iceServers})
-       pc.ontrack=e=>{stream.addTrack(e.track);v.play().catch(()=>{})}
+       const current=pc
+       pc.ontrack=e=>{
+         if(pc!==current)return
+         stream.addTrack(e.track)
+         v.play().catch(()=>{})
+         if(e.track.kind==='audio' && mixed && !nodes[key]){
+           streams[key]=new MediaStream([e.track.clone()])
+           linkAudio(key,streams[key])
+           nodes[key].gain.gain.value=Number(box.querySelector('input').value)
+           nodes[key].recordGate.gain.value=1
+         }
+       }
        for(const kind of ['audio','video'])pc.addTransceiver(kind,{direction:'recvonly'})
        generation=crypto.randomUUID()
        created=Date.now()

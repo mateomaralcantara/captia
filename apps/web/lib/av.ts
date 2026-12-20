@@ -4,7 +4,7 @@ const token=()=>randomBytes(32).toString("hex");
 const hash=(v:string)=>createHash("sha256").update(v).digest("hex");
 let pool:Pool;
 export async function exchange(b:Record<string,string>,cookie:string,owner?:[string,string]) {
- const connectionString=process.env.CONNECT_DATABASE_URL;
+ const connectionString=process.env.VERCEL_ENV==="preview" ? process.env.CAPTIA_STAGING_CONNECT_DATABASE_URL : process.env.CONNECT_DATABASE_URL;
  if(!connectionString) throw Error("disabled");
  pool??=new Pool({connectionString,max:3,connectionTimeoutMillis:4000});
  const {action,id,generation,sdp}=b;
@@ -36,6 +36,10 @@ export async function exchange(b:Record<string,string>,cookie:string,owner?:[str
    sql="update captia_av.device set generation=$4,offer=$5,answer=null";
    args.push(generation,sdp);
    where+=" and state='active'";
+ }else if(!owner && action==="restart" && generation){
+   sql="update captia_av.device set generation=null,offer=null,answer=null";
+   args.push(generation);
+   where+=" and generation=$2 and state='active'";
  }else if(!owner && action==="answer" && generation && sdp){
    sql="update captia_av.device set answer=$3";
    args.push(generation,sdp);
@@ -45,7 +49,7 @@ export async function exchange(b:Record<string,string>,cookie:string,owner?:[str
  if(!d)return null;
  const iceServers=[];
  if(d.state==="active"){
-   if(process.env.CONNECT_STUN)iceServers.push({urls:process.env.CONNECT_STUN});
+   iceServers.push({urls:process.env.CONNECT_STUN || "stun:stun.cloudflare.com:3478"});
    const key=process.env.CONNECT_TURN_SECRET,urls=process.env.CONNECT_TURN;
    if(key && urls){
      const username=Math.floor(Date.now()/1000)+3600+":"+d.id;
