@@ -328,6 +328,24 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.evaluate(() => { window.probeInputs.denyAudio = false; });
       await page.getByRole("button", { name: "Detectar dispositivos" }).click();
       await page.getByText("4 cámaras y 4 entradas de audio identificadas por el navegador.").waitFor();
+      // Los menús de fuentes deben empezar plegados, pero no impedir el uso de sus controles.
+      const folds = [
+        ["Cámaras locales / USB", "#cam1select"],
+        ["Micrófono local / USB", "#micselect"],
+        ["Compartir pantalla", "#screen"],
+        ["Mezclador de audio · ajustes", "#mixMaster"],
+      ];
+      for (const [label, control] of folds) {
+        const summary = page.locator("summary").filter({ hasText: label });
+        assert.equal(await summary.count(), 1, label);
+        assert.equal(await page.locator(control).isVisible(), false, label);
+        await summary.click();
+        assert.equal(await page.locator(control).isVisible(), true, label);
+        await summary.click();
+        assert.equal(await page.locator(control).isVisible(), false, label);
+      }
+      await page.locator("summary").filter({ hasText: "Cámaras locales / USB" }).click();
+      await page.locator("summary").filter({ hasText: "Micrófono local / USB" }).click();
       await page.getByRole("combobox", { name: "Cámara 1", exact: true }).selectOption("cam-0");
       await page.getByRole("combobox", { name: "Cámara 2", exact: true }).selectOption("cam-1");
       await page.getByRole("combobox", { name: "Micrófono", exact: true }).selectOption("mic-2");
@@ -343,6 +361,14 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.waitForFunction(() => typeof nodes !== "undefined" && Boolean(nodes.mic));
       assert.deepEqual(await page.evaluate(() => window.probeInputs.requests.slice(-2).map(
         ({ video, audio }) => (video || audio).deviceId.exact)), ["cam-0", "mic-2"]);
+      // Plegar una fuente activa no debe apagarla ni impedir grabar.
+      await page.locator("summary").filter({ hasText: "Cámaras locales / USB" }).click();
+      await page.locator("summary").filter({ hasText: "Micrófono local / USB" }).click();
+      assert.equal(await page.locator("#cam1select").isVisible(), false);
+      assert.equal(await page.locator("#micselect").isVisible(), false);
+      assert.equal(await page.locator("#cam1select").inputValue(), "cam-0");
+      assert.equal(await page.locator("#micselect").inputValue(), "mic-2");
+      assert.equal(await page.evaluate(() => Boolean(streams.cam1?.getVideoTracks().some(t => t.readyState === "live") && nodes.mic)), true);
       await page.locator("#disk").uncheck();
       await page.locator("#start").click();
       await page.waitForFunction(() => typeof rec !== "undefined" && rec?.state === "recording");
