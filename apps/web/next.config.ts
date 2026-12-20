@@ -62,12 +62,12 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/produccion/:module",
+        source: "/mobile/index.html",
         headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" }],
       },
       {
         source: "/produccion/recorder-pro",
-        headers: [{ key: "Content-Security-Policy", value: contentSecurityPolicy(true) }],
+        headers: [{ key: "Content-Security-Policy", value: contentSecurityPolicy(true) }, {key:'Permissions-Policy',value:'camera=(self), microphone=(self), geolocation=()'}],
       },
     ];
   },

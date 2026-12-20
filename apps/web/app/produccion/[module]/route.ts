@@ -73,7 +73,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ mod
       wabAssets.has(file) ? `src="/produccion/${file}"` : original)
     .replace(/\$\('obsConnect'\)\.onclick=\(\)=>\{/, "$('obsConnect').onclick=()=>{if(location.pathname.startsWith('/produccion/')){obsMsg('OBS requiere un contrato de CONNECT en el equipo.');return;}");
   const withShell = /<body[^>]*>/i.test(body)
-    ? body.replace(/<body[^>]*>/i, (tag) => tag + toolbar)
+    ? body.replace(/<body[^>]*>/i, (tag) => tag + toolbar + (module==="recorder-pro" ? '<section class="panel" id="av"><h2>CAPTIA CONNECT 2.0</h2></section><script defer src="/mobile/av.js"></script>' : ""))
     : body.replace(/<(?:main|h1)\b/i, (tag) => toolbar + tag);
   // Install the adapter before the original inline scripts start initializing their screens.
   const html = withShell.replace(/<script\b/i, styles + '<script src="/produccion/conexion.js"></script><script');
