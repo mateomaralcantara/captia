@@ -369,6 +369,102 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(await page.locator("#cam1select").inputValue(), "cam-0");
       assert.equal(await page.locator("#micselect").inputValue(), "mic-2");
       assert.equal(await page.evaluate(() => Boolean(streams.cam1?.getVideoTracks().some(t => t.readyState === "live") && nodes.mic)), true);
+      const micPro = page.locator('[data-audio-key="mic"]');
+      assert.equal(await micPro.count(), 1);
+      await micPro.locator('[data-pro="mute"]').click();
+      assert.equal(await micPro.locator('[data-pro="mute"]').getAttribute("aria-pressed"), "true");
+      // Two deterministic audio sources in the real browser graph. No microphone hardware required.
+      await page.evaluate(() => {
+        window.proTestTones = [];
+        for (const [key, bin] of [["local-test-tone-a", 20], ["test-tone-b", 39]]) {
+          const oscillator = audio.createOscillator(), amplitude = audio.createGain();
+          const destination = audio.createMediaStreamDestination();
+          oscillator.frequency.value = bin * audio.sampleRate / mixAnalyser.fftSize;
+          amplitude.gain.value = .05;
+          oscillator.connect(amplitude).connect(destination);
+          streams[key] = destination.stream;
+          linkAudio(key, destination.stream);
+          nodes[key].recordGate.gain.value = 1;
+          oscillator.start();
+          window.proTestTones.push({key, oscillator, amplitude, destination});
+        }
+        mixAnalyser.smoothingTimeConstant = 0;
+      });
+      const toneA = page.locator('[data-audio-key="local-test-tone-a"]');
+      const toneB = page.locator('[data-audio-key="test-tone-b"]');
+      const levels = () => page.evaluate(() => {
+        const f = new Float32Array(mixAnalyser.frequencyBinCount);
+        mixAnalyser.getFloatFrequencyData(f);
+        return [f[20], f[39]];
+      });
+      await page.waitForFunction(() => {
+        const f = new Float32Array(mixAnalyser.frequencyBinCount);
+        mixAnalyser.getFloatFrequencyData(f);
+        return f[20] > -65 && f[39] > -65;
+      });
+      const both = await levels();
+      await toneA.locator('[data-pro="solo"]').click();
+      await page.waitForFunction(() => proChannels.get("test-tone-b").program.gain.value < .01);
+      await page.waitForTimeout(250);
+      const isolated = await levels();
+      assert.ok(isolated[0] > both[0]-8 && isolated[1] < both[1]-15, JSON.stringify({both, isolated}));
+      assert.equal(await page.evaluate(() => nodes["test-tone-b"].recordGate.gain.value), 1);
+      await toneA.locator('[data-pro="solo"]').click();
+      await toneA.locator('[data-pro="mute"]').click();
+      await page.waitForFunction(() => proChannels.get("local-test-tone-a").program.gain.value < .01);
+      await page.waitForTimeout(250);
+      const mutedTone = await levels();
+      assert.ok(mutedTone[0] < both[0]-15 && mutedTone[1] > both[1]-8, JSON.stringify({both, mutedTone}));
+      await toneA.locator('[data-pro="mute"]').click();
+      await toneA.locator('summary').click();
+      await toneA.locator('[data-pro="preset"]').selectOption("podcast");
+      await page.waitForFunction(() => proChannels.get("local-test-tone-a").compOn && proChannels.get("local-test-tone-a").eqOn && proChannels.get("local-test-tone-a").highpass);
+      assert.equal(await toneA.locator('[data-pro="compOn"]').isChecked(), true);
+      await toneA.locator('[data-pro="preset"]').selectOption("flat");
+      await toneA.locator('[data-pro="fader"]').fill("-12");
+      await page.waitForFunction(() => Math.abs(proChannels.get("local-test-tone-a").fader.gain.value - Math.pow(10,-12/20)) < .01);
+      await page.waitForTimeout(200);
+      const attenuated = await levels();
+      assert.ok(attenuated[0] < both[0]-7 && attenuated[1] > both[1]-8, JSON.stringify({both, attenuated}));
+      // Audio local: WAV sintético, reproducción real y ducking sobre la ruta de música.
+      await toneA.locator('[data-pro="mute"]').click();
+      await toneB.locator('[data-pro="mute"]').click();
+      const sampleRate = await page.evaluate(() => audio.sampleRate);
+      const samples = sampleRate * 3;
+      const wave = Buffer.alloc(44 + samples * 2);
+      wave.write("RIFF"); wave.writeUInt32LE(wave.length-8,4); wave.write("WAVEfmt ",8);
+      wave.writeUInt32LE(16,16); wave.writeUInt16LE(1,20); wave.writeUInt16LE(1,22);
+      wave.writeUInt32LE(sampleRate,24); wave.writeUInt32LE(sampleRate*2,28);
+      wave.writeUInt16LE(2,32); wave.writeUInt16LE(16,34); wave.write("data",36); wave.writeUInt32LE(samples*2,40);
+      for(let i=0;i<samples;i++) wave.writeInt16LE(Math.round(3000*Math.sin(2*Math.PI*39*i/2048)),44+i*2);
+      await page.locator("summary").filter({hasText:"Música y efectos locales"}).click();
+      const musicBox = page.locator("#proAudioPlayers article").first();
+      await musicBox.locator('input[type="file"]').setInputFiles({name:"tono.wav",mimeType:"audio/wav",buffer:wave});
+      await musicBox.locator('[data-player="loop"]').check();
+      await musicBox.locator('[data-player="play"]').click();
+      await page.waitForFunction(() => {
+        const f = new Float32Array(mixAnalyser.frequencyBinCount);
+        mixAnalyser.getFloatFrequencyData(f);
+        return !proPlayers.get("pro-music").element?.paused && f[39] > -65;
+      });
+      await page.locator("#proDucking").check();
+      await toneA.locator('[data-pro="fader"]').fill("0");
+      await toneA.locator('[data-pro="mute"]').click();
+      await page.waitForFunction(() => proChannels.get("pro-music").duck.gain.value < .4);
+      await toneA.locator('[data-pro="mute"]').click();
+      await page.waitForFunction(() => proChannels.get("pro-music").duck.gain.value > .9);
+      await musicBox.locator('[data-player="remove"]').click();
+      assert.equal(await page.locator('[data-audio-key="pro-music"]').count(), 0);
+      await page.locator("#proDucking").uncheck();
+      await page.evaluate(() => {
+        for (const {key, oscillator, amplitude, destination} of window.proTestTones) {
+          oscillator.stop(); oscillator.disconnect(); amplitude.disconnect(); destination.disconnect(); disconnect(key);
+        }
+      });
+      assert.equal(await toneA.count(), 0);
+      assert.equal(await toneB.count(), 0);
+      await micPro.locator('[data-pro="mute"]').click();
+      assert.equal(await micPro.locator('[data-pro="mute"]').getAttribute("aria-pressed"), "false");
       await page.locator("#disk").uncheck();
       await page.locator("#start").click();
       await page.waitForFunction(() => typeof rec !== "undefined" && rec?.state === "recording");
