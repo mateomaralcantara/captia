@@ -303,6 +303,32 @@ test("producción conserva las interfaces originales sin exigir organización pa
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");
+      // Studio dock changes preview layout, never the recording canvas size.
+      const dockResult=await page.evaluate(()=>{
+        const before=[canvas.width,canvas.height];
+        document.getElementById("studioDock").click();
+        const dock=document.getElementById("cc-live"), panel=document.getElementById("studioSettings");
+        const fixed=getComputedStyle(dock).position==="fixed", moved=panel.contains(document.getElementById("recorderAudioMenu"));
+        document.getElementById("programExpand").click();
+        const expanded=dock.classList.contains("program-expanded");
+        document.getElementById("programExpand").click();document.getElementById("studioDock").click();
+        const restored=!panel.contains(document.getElementById("recorderAudioMenu"));
+        setScene("pip");
+        document.getElementById("camFrameX").value="90";document.getElementById("camFrameW").value="40";
+        document.getElementById("screenFrameW").value="60";
+        const cam=compositionRect("cam"), screen=compositionRect("screen");
+        const calls=[], original=drawSource;
+        try{drawSource=(...args)=>calls.push(args);draw();}finally{drawSource=original;}
+        const after=[canvas.width,canvas.height];
+        document.getElementById("frameReset").click();setScene("cam1");
+        return {before,after,fixed,moved,expanded,restored,cam,screen,calls};
+      });
+      assert.deepEqual(dockResult.before,dockResult.after);
+      assert.ok(dockResult.fixed&&dockResult.moved&&dockResult.expanded&&dockResult.restored);
+      assert.equal(dockResult.cam.x,60);assert.equal(dockResult.cam.w,40);
+      assert.equal(dockResult.screen.w,60);
+      assert.equal(dockResult.calls[0][0],"screen");assert.equal(dockResult.calls[1][0],"cam1");
+      assert.ok(Math.abs(dockResult.calls[1][3]-dockResult.before[0]*.4)<.01);
       // Two independent workspaces; named scenes preserve their own visual state.
       await page.locator("#projectName").fill("Hablando de IA");
       await page.locator("#projectCreate").click();
