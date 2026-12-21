@@ -154,6 +154,8 @@ for (const toggle of ['mixMic', 'mixScreen', 'mixMonitor']) {
 }
 
 const mixSamples = new Float32Array(2048);
+const spectrumBins = new Float32Array(1024);
+const spectrumRanges = [60,120,250,500,1000,2000,4000,8000,12000];
 setInterval(() => {
     if (!mixAnalyser || audio.state !== 'running') return;
     mixAnalyser.getFloatTimeDomainData(mixSamples);
@@ -162,6 +164,15 @@ setInterval(() => {
     $('mixMeter').value = db;
     $('mixPeak').textContent = db.toFixed(1) + ' dBFS' + (peak >= 0.98 ? ' · límite de picos alcanzado' : '');
     $('proMasterMeter').value = Math.max(-60, Math.min(0, db));
+    if($('proSpectrum').open){
+        mixAnalyser.getFloatFrequencyData(spectrumBins);
+        const width=audio.sampleRate/mixAnalyser.fftSize;
+        for(const meter of $('proSpectrum').querySelectorAll('meter')){
+            const index=Number(meter.dataset.band), lo=index===0?0:spectrumRanges[index-1], hi=spectrumRanges[index];
+            let max=-100;for(let i=Math.ceil(lo/width);i<Math.min(spectrumBins.length,Math.ceil(hi/width));i++)max=Math.max(max,spectrumBins[i]);
+            meter.value=Math.max(-90,Math.min(0,max));
+        }
+    }
     $('proMasterStatus').textContent = db.toFixed(1) + ' dBFS' + (peak >= 0.98 ? ' · protección de picos activa' : '');
 }, 100);
 
@@ -170,7 +181,8 @@ setInterval(() => {
 // remain authoritative. A separate programme gate owns console mute/solo.
 const proChannels = new Map();
 const proPlayers = new Map();
-const proBands = [60, 120, 250, 500, 2000, 4000, 12000];
+const proLegacyBands = [60, 120, 250, 500, 2000, 4000, 12000];
+const proBands = [60, 90, 120, 250, 500, 1000, 2000, 4000, 8000, 12000];
 const proDb = value => 20 * Math.log10(Math.max(0.000001, value));
 const proLin = db => Math.pow(10, db / 20);
 const proFmt = db => (db > 0 ? '+' : '') + db.toFixed(1) + ' dB';
@@ -189,9 +201,9 @@ function proTitle(key, stream) {
 }
 function proRoute(p) {
     // Only rebuild our own serial chain. Keep the legacy monitor and ISO routes.
-    for (const stage of [p.node.gain, p.hp, ...p.eq, p.compressor, p.fader, p.pan].filter(Boolean)) stage.disconnect();
+    for (const stage of [p.node.gain, p.hp, ...p.eq, p.compressor, p.deessAnalyser, p.deessFilter, p.fader, p.pan].filter(Boolean)) stage.disconnect();
     const chain = [p.node.gain, ...(p.highpass ? [p.hp] : []),
-        ...(p.eqOn ? p.eq : []), ...(p.compOn ? [p.compressor] : []),
+        ...(p.eqOn ? p.eq : []), ...(p.deessOn ? [p.deessAnalyser,p.deessFilter] : []), ...(p.compOn ? [p.compressor] : []),
         p.fader, ...(p.pan && p.panOn ? [p.pan] : []), p.node.analyser];
     for (let i = 0; i < chain.length - 1; i++) chain[i].connect(chain[i + 1]);
 }
@@ -231,9 +243,13 @@ function proPreset(p, value) {
     p.ui.release.value = 150;
     p.ui.cutoff.value = 80;
     p.eq.forEach((filter, i) => {
-        p.eqInputs[i].value = cfg.eq[i];
-        proSmooth(filter.gain, cfg.eq[i]);
+        const gain=cfg.eq[proLegacyBands.indexOf(proBands[i])] ?? 0;
+        p.eqInputs[i].value = gain;
+        proSmooth(filter.gain, gain);
+        if(p.qInputs[i]) {p.qInputs[i].value=1;p.qInputs[i].oninput();}
     });
+    p.ui.deessOn.checked=p.deessOn=false;
+    p.ui.deessAmount.value=4;
     proUpdateFx(p);
 }
 function proUpdateFx(p) {
@@ -244,6 +260,39 @@ function proUpdateFx(p) {
     proSmooth(p.compressor.release, Number(p.ui.release.value)/1000);
     p.ui.fxReadout.textContent = 'HP ' + p.ui.cutoff.value + ' Hz · comp ' + p.ui.threshold.value + ' dB / ' + p.ui.ratio.value + ':1 · ' + p.ui.attack.value + '/' + p.ui.release.value + ' ms';
     proRoute(p);
+}
+const proProfileFields=['fader','pan','hp','cutoff','eqOn','compOn','threshold','ratio','attack','release','deessOn','deessAmount'];
+function proCaptureProfile(p){
+    return {controls:Object.fromEntries(proProfileFields.map(k=>[k,p.ui[k].type==='checkbox'?p.ui[k].checked:p.ui[k].value])),
+        eq:p.eqInputs.map(x=>x.value),eqHz:[...proBands],q:p.qInputs.map(x=>x?.value??null)};
+}
+function proApplyProfile(p,s){
+    for(const k of proProfileFields){
+        if(!Object.hasOwn(s.controls||{},k))continue;
+        const el=p.ui[k],v=s.controls[k];
+        if(el.type==='checkbox')el.checked=v===true;else if(Number.isFinite(Number(v)))el.value=String(v);
+        el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
+    }
+    const hz=Array.isArray(s.eqHz)?s.eqHz:proLegacyBands;
+    p.eqInputs.forEach((el,i)=>{
+        const ix=hz.indexOf(proBands[i]),value=s.eq?.[ix];
+        el.value=Number.isFinite(Number(value))&&value!=null?String(value):'0';el.dispatchEvent(new Event('input'));
+        const q=p.qInputs[i], qValue=s.q?.[ix];
+        if(q){q.value=Number.isFinite(Number(qValue))&&qValue!=null?String(qValue):'1';q.dispatchEvent(new Event('input'));}
+    });
+}
+const proProfileKey='captia-audio-profiles-v1';
+function proProfiles(){
+    const data=JSON.parse(localStorage.getItem(proProfileKey)||'[]');
+    return Array.isArray(data)?data.filter(x=>x&&typeof x.name==='string'&&x.settings):[];
+}
+function proRefreshProfiles(){
+    for(const p of proChannels.values()){
+        const selected=p.ui.profileSelect.value;
+        p.ui.profileSelect.replaceChildren(new Option('Selecciona perfil',''));
+        try{for(const row of proProfiles())p.ui.profileSelect.add(new Option(row.name,row.name));p.ui.profileSelect.value=selected;}
+        catch(e){p.ui.profileStatus.textContent='No se pudo leer perfiles: '+e.message;}
+    }
 }
 function attachProAudio(key, stream) {
     const node = nodes[key];
@@ -261,13 +310,18 @@ function attachProAudio(key, stream) {
         '<details class="pro-effects"><summary>Ecualización y dinámica</summary>' +
         '<label>Preset <select data-pro="preset"><option value="flat">Neutro</option><option value="voz">Locutor</option><option value="podcast">Podcast</option><option value="narracion">Audiolibro / narración</option><option value="musica">Música sin procesar</option></select></label>' +
         '<label><input data-pro="hp" type="checkbox"> Pasaaltos</label><label>Frecuencia (Hz)<input data-pro="cutoff" type="range" min="40" max="200" step="5" value="80"></label>' +
-        '<label><input data-pro="eqOn" type="checkbox"> EQ de 7 bandas</label><div data-pro="bands"></div>' +
+        '<label><input data-pro="eqOn" type="checkbox"> EQ de 10 bandas</label><div data-pro="bands"></div>' +
+        '<label><input data-pro="deessOn" type="checkbox"> De-esser dinámico (aproximado)</label>' +
+        '<label>Reducción máxima (dB)<input data-pro="deessAmount" type="range" min="1" max="9" step="1" value="4"></label><p data-pro="deessReadout" class="muted"></p>' +
         '<label><input data-pro="compOn" type="checkbox"> Compresor individual</label>' +
         '<label>Umbral (dB)<input data-pro="threshold" type="range" min="-40" max="0" step="1" value="-18"></label>' +
         '<label>Ratio<input data-pro="ratio" type="range" min="1" max="10" step=".5" value="3"></label>' +
         '<label>Ataque (ms)<input data-pro="attack" type="range" min="1" max="100" step="1" value="10"></label>' +
         '<label>Relajación (ms)<input data-pro="release" type="range" min="30" max="500" step="10" value="150"></label>' +
-        '<p data-pro="fxReadout" class="muted"></p><p data-pro="reduction" class="muted"></p></details>';
+        '<p data-pro="fxReadout" class="muted"></p><p data-pro="reduction" class="muted"></p></details>' +
+        '<details class="pro-effects"><summary>Perfiles de sonido</summary><label>Nombre<input data-pro="profileName" maxlength="60" placeholder="Ej. Hablando de IA"></label>' +
+        '<button type="button" data-pro="profileSave">Guardar perfil</button><label>Perfiles guardados<select data-pro="profileSelect"></select></label>' +
+        '<div class="row"><button type="button" data-pro="profileLoad">Aplicar</button><button type="button" data-pro="profileDelete">Eliminar</button></div><p data-pro="profileStatus" role="status" class="muted"></p></details>';
     const ui = Object.fromEntries([...card.querySelectorAll('[data-pro]')].map(e => [e.dataset.pro, e]));
     ui.title.textContent = proTitle(key, stream);
     const fader = audio.createGain(), program = audio.createGain(), duck = audio.createGain(), noiseGate = audio.createGain();
@@ -282,7 +336,10 @@ function attachProAudio(key, stream) {
     const compressor = audio.createDynamicsCompressor();
     compressor.threshold.value = -18; compressor.ratio.value = 3;
     compressor.attack.value = .01; compressor.release.value = .15; compressor.knee.value = 12;
+    const deessAnalyser=audio.createAnalyser();deessAnalyser.fftSize=512;deessAnalyser.smoothingTimeConstant=.3;
+    const deessFilter=audio.createBiquadFilter();deessFilter.type='highshelf';deessFilter.frequency.value=5500;
     const p = {node, card, ui, fader, program, duck, noiseGate, gateUntil:0, gateTarget:1, pan, hp, eq, compressor,
+        deessAnalyser,deessFilter,deessOn:false,deessBins:new Float32Array(deessAnalyser.frequencyBinCount),qInputs:[],
         mute:false, solo:false, highpass:false, eqOn:false, compOn:false, panOn:false,
         programEnabled:true, eqInputs:[], rmsDb:-60, duckTarget:1};
     node.recordGate.connect(program).connect(noiseGate).connect(duck).connect(mixBus);
@@ -297,6 +354,12 @@ function attachProAudio(key, stream) {
         input.oninput = () => { out.textContent = input.value + ' dB'; proSmooth(eq[i].gain, Number(input.value)); };
         // Preset writes remain coherent with each displayed label.
         input.proOutput = out;
+        if(i>0 && i<proBands.length-1){
+            const q=document.createElement('input');q.type='range';q.min='.3';q.max='4';q.step='.1';q.value='1';
+            const qLabel=document.createElement('label'), qOut=document.createElement('output');qOut.textContent='1.0';
+            qLabel.append('Q '+hz+' Hz · ',qOut,q);qLabel.className='muted';ui.bands.append(qLabel);
+            q.oninput=()=>{qOut.textContent=Number(q.value).toFixed(1);proSmooth(eq[i].Q,Number(q.value));};p.qInputs[i]=q;
+        }
     });
     ui.fader.oninput = () => proSetDb(p, Number(ui.fader.value));
     ui.reset.onclick = () => { ui.fader.value = 0; ui.fader.oninput(); };
@@ -312,7 +375,7 @@ function attachProAudio(key, stream) {
         if (wasOn !== p.panOn) proRoute(p);
         ui.panValue.textContent = value === 0 ? 'Centro' : (value < 0 ? 'I ' : 'D ') + Math.round(Math.abs(value)*100) + '%';
     };
-    for (const [field, prop] of [['hp','highpass'],['eqOn','eqOn'],['compOn','compOn']]) {
+    for (const [field, prop] of [['hp','highpass'],['eqOn','eqOn'],['compOn','compOn'],['deessOn','deessOn']]) {
         ui[field].onchange = () => { p[prop] = ui[field].checked; proUpdateFx(p); };
     }
     for (const field of ['cutoff','threshold','ratio','attack','release']) {
@@ -329,6 +392,32 @@ function attachProAudio(key, stream) {
         proPreset(p, ui.preset.value);
         for (const input of p.eqInputs) input.proOutput.textContent = input.value + ' dB';
     };
+    ui.profileSave.onclick=()=>{
+        if(active()||busy)return;
+        try{
+            const name=ui.profileName.value.trim();if(!name)throw Error('Escribe un nombre.');
+            const rows=proProfiles(),index=rows.findIndex(x=>x.name===name);
+            if(index>=0&&!confirm('¿Reemplazar el perfil '+name+'?'))return;
+            if(index<0&&rows.length>=50)throw Error('Máximo 50 perfiles.');
+            const row={name,settings:proCaptureProfile(p)};
+            if(index<0)rows.push(row);else rows[index]=row;
+            localStorage.setItem(proProfileKey,JSON.stringify(rows));proRefreshProfiles();ui.profileSelect.value=name;
+            ui.profileStatus.textContent='Perfil guardado en este navegador.';
+        }catch(e){ui.profileStatus.textContent=e.message;}
+    };
+    ui.profileLoad.onclick=()=>{
+        if(active()||busy)return;
+        try{const row=proProfiles().find(x=>x.name===ui.profileSelect.value);if(!row)throw Error('Selecciona un perfil.');
+            proApplyProfile(p,row.settings);ui.profileName.value=row.name;ui.profileStatus.textContent='Perfil aplicado a esta entrada.';
+        }catch(e){ui.profileStatus.textContent=e.message;}
+    };
+    ui.profileDelete.onclick=()=>{
+        if(active()||busy)return;
+        try{const name=ui.profileSelect.value;if(!name||!confirm('¿Eliminar '+name+'?'))return;
+            localStorage.setItem(proProfileKey,JSON.stringify(proProfiles().filter(x=>x.name!==name)));proRefreshProfiles();ui.profileStatus.textContent='Perfil eliminado.';
+        }catch(e){ui.profileStatus.textContent=e.message;}
+    };
+    proRefreshProfiles();
     proUpdateFx(p);
     $('proAudioChannels').append(card);
     $('proAudioEmpty').hidden = true;
@@ -339,7 +428,7 @@ function attachProAudio(key, stream) {
 function detachProAudio(key) {
     const p = proChannels.get(key);
     if (p) {
-        for (const stage of [p.hp,...p.eq,p.compressor,p.fader,p.pan,p.program,p.duck,p.noiseGate].filter(Boolean)) stage.disconnect();
+        for (const stage of [p.hp,...p.eq,p.compressor,p.deessAnalyser,p.deessFilter,p.fader,p.pan,p.program,p.duck,p.noiseGate].filter(Boolean)) stage.disconnect();
         p.card.remove();
         proChannels.delete(key);
         refreshVoiceTargets();
@@ -494,6 +583,21 @@ setInterval(() => {
         p.ui.rms.value=Math.max(-60, Math.min(0,rmsDb));
         p.ui.readout.textContent='Pico '+Math.max(-60,peakDb).toFixed(1)+' dBFS · RMS '+Math.max(-60,rmsDb).toFixed(1)+(peak>=1?' · sobrecarga':'');
         p.ui.state.textContent=p.mute?'MUTE programa':!p.programEnabled?'Excluido del programa':n.recordGate.gain.value?'En programa':'No incluido';
+        if(p.deessOn){
+            p.deessAnalyser.getFloatFrequencyData(p.deessBins);
+            const hzPerBin=audio.sampleRate/p.deessAnalyser.fftSize;
+            let high=0,mid=0,hc=0,mc=0;
+            for(let i=1;i<p.deessBins.length;i++){
+                const hz=i*hzPerBin, power=Math.pow(10,p.deessBins[i]/10);
+                if(hz>=5500&&hz<=9500){high+=power;hc++;}
+                if(hz>=500&&hz<=3500){mid+=power;mc++;}
+            }
+            const hi=10*Math.log10(Math.max(1e-12,high/Math.max(1,hc)));
+            const ratio=hi-10*Math.log10(Math.max(1e-12,mid/Math.max(1,mc)));
+            const cut=hi>-55?Math.min(Number(p.ui.deessAmount.value),Math.max(0,(ratio+8)*.5)):0;
+            proSmooth(p.deessFilter.gain,-cut,cut>.1?.025:.12);
+            p.ui.deessReadout.textContent='Atenuación estimada: '+cut.toFixed(1)+' dB';
+        }else {p.deessFilter.gain.value=0;p.ui.deessReadout.textContent='';}
         if (p.compOn) p.ui.reduction.textContent='Reducción: '+p.compressor.reduction.toFixed(1)+' dB';
         else p.ui.reduction.textContent='';
         if ((key==='mic'||key.startsWith('local-')||key.startsWith('wab-')) && p.programEnabled && n.recordGate.gain.value && rmsDb>-35) voice=true;
