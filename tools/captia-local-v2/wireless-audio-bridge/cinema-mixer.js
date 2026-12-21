@@ -197,13 +197,15 @@ function proRoute(p) {
 }
 function proProgramme() {
     const anySolo = [...proChannels.values()].some(p => p.solo && !p.mute);
-    for (const p of proChannels.values()) {
-        const pass = !p.mute && (!anySolo || p.solo);
+    for (const [key, p] of proChannels) {
+        const pass = !p.mute && (!anySolo || p.solo) && (!$('voiceOnly').checked || key === $('voiceTarget').value);
         p.programEnabled = pass;
-        proSmooth(p.program.gain, Number(pass));
+        if ($('voiceOnly').checked && key!==$('voiceTarget').value) {
+            p.program.gain.cancelScheduledValues(audio.currentTime);p.program.gain.setValueAtTime(0,audio.currentTime);
+        } else proSmooth(p.program.gain, Number(pass));
         p.ui.mute.setAttribute('aria-pressed', String(p.mute));
         p.ui.solo.setAttribute('aria-pressed', String(p.solo));
-        p.ui.state.textContent = p.mute ? 'MUTE programa' : !pass ? 'Fuera de solo' : p.node.recordGate.gain.value ? 'En programa' : 'No incluido';
+        p.ui.state.textContent = p.mute ? 'MUTE programa' : !pass ? 'Excluido del programa' : p.node.recordGate.gain.value ? 'En programa' : 'No incluido';
     }
 }
 function proSetDb(p, db) {
@@ -268,7 +270,7 @@ function attachProAudio(key, stream) {
         '<p data-pro="fxReadout" class="muted"></p><p data-pro="reduction" class="muted"></p></details>';
     const ui = Object.fromEntries([...card.querySelectorAll('[data-pro]')].map(e => [e.dataset.pro, e]));
     ui.title.textContent = proTitle(key, stream);
-    const fader = audio.createGain(), program = audio.createGain(), duck = audio.createGain();
+    const fader = audio.createGain(), program = audio.createGain(), duck = audio.createGain(), noiseGate = audio.createGain();
     const pan = typeof audio.createStereoPanner === 'function' ? audio.createStereoPanner() : null;
     const hp = audio.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 80; hp.Q.value = .707;
     const eq = proBands.map((frequency, i) => {
@@ -280,11 +282,12 @@ function attachProAudio(key, stream) {
     const compressor = audio.createDynamicsCompressor();
     compressor.threshold.value = -18; compressor.ratio.value = 3;
     compressor.attack.value = .01; compressor.release.value = .15; compressor.knee.value = 12;
-    const p = {node, card, ui, fader, program, duck, pan, hp, eq, compressor,
+    const p = {node, card, ui, fader, program, duck, noiseGate, gateUntil:0, gateTarget:1, pan, hp, eq, compressor,
         mute:false, solo:false, highpass:false, eqOn:false, compOn:false, panOn:false,
         programEnabled:true, eqInputs:[], rmsDb:-60, duckTarget:1};
-    node.recordGate.connect(program).connect(duck).connect(mixBus);
+    node.recordGate.connect(program).connect(noiseGate).connect(duck).connect(mixBus);
     proChannels.set(key, p);
+    refreshVoiceTargets();
     proBands.forEach((hz, i) => {
         const label = document.createElement('label');
         const out = document.createElement('output'); out.textContent = '0 dB';
@@ -329,14 +332,17 @@ function attachProAudio(key, stream) {
     proUpdateFx(p);
     $('proAudioChannels').append(card);
     $('proAudioEmpty').hidden = true;
+    window.captiaApplyProjectChannel?.(key,p);
     proProgramme();
+    updateVoiceGate();
 }
 function detachProAudio(key) {
     const p = proChannels.get(key);
     if (p) {
-        for (const stage of [p.hp,...p.eq,p.compressor,p.fader,p.pan,p.program,p.duck].filter(Boolean)) stage.disconnect();
+        for (const stage of [p.hp,...p.eq,p.compressor,p.fader,p.pan,p.program,p.duck,p.noiseGate].filter(Boolean)) stage.disconnect();
         p.card.remove();
         proChannels.delete(key);
+        refreshVoiceTargets();
         $('proAudioEmpty').hidden = proChannels.size > 0;
         proProgramme();
     }
@@ -348,7 +354,7 @@ function detachProAudio(key) {
         player.source?.disconnect();
         player.destination?.disconnect();
         if (player.url) URL.revokeObjectURL(player.url);
-        player.element = player.source = player.destination = player.url = null;
+        player.element = player.source = player.destination = player.url = player.loadedFile = null;
         player.file.value = '';
         player.play.disabled = player.stop.disabled = player.remove.disabled = player.monitor.disabled = true;
         player.monitor.checked = false;
@@ -401,6 +407,7 @@ for (const [key, title] of [['pro-music','Música de fondo'],['pro-effect','Efec
             element.loop = player.loop.checked;
             element.onended = () => { player.play.textContent = 'Reproducir'; };
             element.onerror = () => { $('proPlayerStatus').textContent = 'El navegador no pudo decodificar el archivo.'; };
+            player.loadedFile = file;
             player.name.textContent = file.name;
             player.play.disabled = player.stop.disabled = player.remove.disabled = player.monitor.disabled = false;
             player.monitor.checked = false;
@@ -433,6 +440,45 @@ for (const [key, title] of [['pro-music','Música de fondo'],['pro-effect','Efec
     };
     player.loop.onchange = () => { if (player.element) player.element.loop = player.loop.checked; };
 }
+// Real programme-only input selection and RMS gate. No biometric claim.
+function refreshVoiceTargets() {
+    const select=$('voiceTarget'), previous=select.value || 'mic';
+    select.replaceChildren(new Option('Micrófono principal','mic'));
+    for (const [key,p] of proChannels) {
+        if (key !== 'mic' && key !== 'screen' && !key.startsWith('pro-')) select.add(new Option(p.ui.title.textContent,key));
+    }
+    // If the selected source disconnects, stay fail-closed rather than selecting another speaker.
+    if (![...select.options].some(o=>o.value===previous)) select.add(new Option('Entrada desconectada',previous));
+    select.value=previous;
+}
+function updateVoiceGate() {
+    const enabled=$('voiceGateOn').checked, target=$('voiceTarget').value, now=performance.now();
+    const threshold=Number($('voiceThreshold').value);
+    let state='Puerta desactivada.';
+    for (const [key,p] of proChannels) {
+        let pass=1;
+        if (enabled && key===target) {
+            p.node.analyser.getFloatTimeDomainData(p.node.buf);
+            const rms=proDb(Math.sqrt(p.node.buf.reduce((sum,x)=>sum+x*x,0)/p.node.buf.length));
+            if(rms>=threshold) p.gateUntil=now+250;
+            pass=Number(now<p.gateUntil);
+            state=pass?'Puerta abierta':'Puerta cerrada';
+        } else p.gateUntil=0;
+        if (pass!==p.gateTarget) {
+            p.gateTarget=pass;
+            proSmooth(p.noiseGate.gain,pass,pass?.008:.04);
+        }
+    }
+    $('voiceStatus').textContent=($('voiceOnly').checked?'Solo entrada objetivo. ':'Mezcla normal. ')+
+        (proChannels.has(target)?state:'Entrada objetivo no activa. ');
+}
+for (const id of ['voiceOnly','voiceTarget','voiceGateOn','voiceThreshold']) {
+    $(id).addEventListener('input',()=>{
+        $('voiceThresholdValue').textContent=$('voiceThreshold').value+' dBFS';
+        if (audio) { proProgramme(); updateVoiceGate(); }
+    });
+}
+setInterval(()=>{if(audio?.state==='running')updateVoiceGate()},25);
 let proVoiceUntil = 0;
 setInterval(() => {
     if (!audio || audio.state !== 'running') return;
@@ -447,7 +493,7 @@ setInterval(() => {
         p.ui.peak.value=Math.max(-60, Math.min(0,peakDb));
         p.ui.rms.value=Math.max(-60, Math.min(0,rmsDb));
         p.ui.readout.textContent='Pico '+Math.max(-60,peakDb).toFixed(1)+' dBFS · RMS '+Math.max(-60,rmsDb).toFixed(1)+(peak>=1?' · sobrecarga':'');
-        p.ui.state.textContent=p.mute?'MUTE programa':!p.programEnabled?'Fuera de solo':n.recordGate.gain.value?'En programa':'No incluido';
+        p.ui.state.textContent=p.mute?'MUTE programa':!p.programEnabled?'Excluido del programa':n.recordGate.gain.value?'En programa':'No incluido';
         if (p.compOn) p.ui.reduction.textContent='Reducción: '+p.compressor.reduction.toFixed(1)+' dB';
         else p.ui.reduction.textContent='';
         if ((key==='mic'||key.startsWith('local-')||key.startsWith('wab-')) && p.programEnabled && n.recordGate.gain.value && rmsDb>-35) voice=true;
