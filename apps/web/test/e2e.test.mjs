@@ -465,6 +465,36 @@ test("producción conserva las interfaces originales sin exigir organización pa
         mixAnalyser.getFloatFrequencyData(f);
         return f[20] > -65 && f[39] > -65;
       });
+      // Capture/restore profiles without changing the other connected source.
+      const profileResult=await page.evaluate(()=>{
+        const p=proChannels.get("local-test-tone-a"), initial=proCaptureProfile(p);
+        const n=p.eqInputs.length;
+        p.eqInputs[4].value="5";p.eqInputs[4].oninput();
+        p.qInputs[4].value="2";p.qInputs[4].oninput();
+        p.ui.deessOn.checked=true;p.ui.deessOn.onchange();
+        p.ui.profileName.value="E2E podcast";p.ui.profileSave.click();
+        p.eqInputs[4].value="0";p.eqInputs[4].oninput();
+        p.qInputs[4].value="1";p.qInputs[4].oninput();
+        p.ui.profileLoad.click();
+        const saved=[p.eqInputs[4].value,p.qInputs[4].value,p.deessOn];
+        proApplyProfile(p,{controls:{},eq:["1","2","3","4","5","6","7"]});
+        const legacy=p.eqInputs.map(x=>x.value);
+        proApplyProfile(p,initial);
+        localStorage.removeItem("captia-audio-profiles-v1");
+        return {n,saved,legacy};
+      });
+      assert.deepEqual(profileResult,{n:10,saved:["5","2",true],legacy:["1","0","2","3","4","0","5","6","0","7"]});
+      await page.evaluate(()=>{
+        const osc=audio.createOscillator(), amp=audio.createGain(), d=audio.createMediaStreamDestination();
+        osc.frequency.value=7000;amp.gain.value=.3;osc.connect(amp).connect(d);osc.start();
+        window.proDeessTone=osc;streams["test-deess"]=d.stream;linkAudio("test-deess",d.stream);
+        const p=proChannels.get("test-deess");p.ui.deessOn.checked=true;p.ui.deessOn.onchange();
+      });
+      await page.waitForFunction(()=>proChannels.get("test-deess").deessFilter.gain.value < -1);
+      await page.evaluate(()=>{window.proDeessTone.stop();disconnect("test-deess");});
+      await page.evaluate(()=>document.querySelector("#proSpectrum").open=true);
+      await page.waitForFunction(()=>[...document.querySelectorAll("#proSpectrum meter")].some(m=>m.value>-70));
+      await page.evaluate(()=>document.querySelector("#proSpectrum").open=false);
       const both = await levels();
       // Voice Shield really removes non-target sources from programme and gates the target by RMS.
       await page.locator("#voiceShield > summary").click();
@@ -504,6 +534,18 @@ test("producción conserva las interfaces originales sin exigir organización pa
       let originalEnergy=0,cleanEnergy=0;
       for(let i=48000;i<96000;i++){originalEnergy+=lowTone.readInt16LE(44+i*2)**2;cleanEnergy+=saved.readInt16LE(44+i*2)**2;}
       assert.ok(cleanEnergy<originalEnergy*.2,"Voice Lab attenuates low-frequency energy");
+      await page.locator("#vlMastering > summary").click();
+      await page.locator("#vlNormalize").check();
+      await page.locator("#vlCeiling").selectOption("-6");
+      await page.locator("#vlRun").click();
+      await page.locator("#vlResult").waitFor({state:"visible"});
+      const masteredDownload=page.waitForEvent("download");
+      await page.locator("#vlSave").click();
+      const mastered=await readFile(await (await masteredDownload).path());
+      let masteredPeak=0,cleanPeak=0;
+      for(let i=44;i<mastered.length;i+=2){masteredPeak=Math.max(masteredPeak,Math.abs(mastered.readInt16LE(i)));cleanPeak=Math.max(cleanPeak,Math.abs(saved.readInt16LE(i)));}
+      assert.ok(masteredPeak<=16424 && masteredPeak>cleanPeak,"normalization respects ceiling and raises quiet input");
+
       await page.locator("#voiceLab > summary").click();
       await toneA.locator('[data-pro="solo"]').click();
       await page.waitForFunction(() => proChannels.get("test-tone-b").program.gain.value < .01);
