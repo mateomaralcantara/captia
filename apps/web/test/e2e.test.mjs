@@ -303,9 +303,35 @@ test("producción conserva las interfaces originales sin exigir organización pa
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");
+      // Categories begin folded. Core recording controls remain immediately accessible.
+      assert.equal(await page.locator("#canvas").isVisible(), true);
+      assert.equal(await page.locator("#start").isVisible(), true);
+      const categories = [
+        ["#recorderWireless", "#wabStart"], ["#recorderProfile", "#disk"],
+        ["#recorderGain", "#micgain"], ["#recorderImage", "#bright"],
+        ["#recorderScenes", "#scenes"], ["#recorderIdentity", "#title"],
+        ["#recorderMarkers", "#markers"], ["#recorderAudioMenu", "#proMasterDb"],
+        ["#recorderAdvancedMenu", "#cinemaAdvanced"], ["#recorderToolsMenu", "#cc-tools"],
+        ["#recorderCatalogMenu", "#cc-catalog"],
+      ];
+      for (const [category, child] of categories) {
+        const summary = page.locator(category + " > summary");
+        assert.equal(await page.locator(child).isVisible(), false, category);
+        await summary.click();
+        assert.equal(await page.locator(child).isVisible(), true, category);
+        await summary.click();
+        assert.equal(await page.locator(child).isVisible(), false, category);
+      }
+      // Deep links open nested details, including OBS and existing catalog destinations.
+      await page.locator('.recorder-jump a[href="#obsConnect"]').click();
+      assert.equal(await page.locator("#obsConnect").isVisible(), true);
+      await page.locator("#recorderAdvancedMenu > summary").click();
+      await page.locator('.recorder-jump a[href="#wabStudio"]').click();
+      assert.equal(await page.locator("#wabStart").isVisible(), true);
       await page.getByText("Selecciona una organización y completa la autenticación requerida.").waitFor();
       assert.equal(await page.getByLabel("Código local de Cinema Recorder").isVisible(), false);
       assert.equal(await page.locator("#wabStart").isDisabled(), true);
+      await page.locator("#recorderWireless > summary").click();
       await page.evaluate(() => {
         const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         const cameras = ["Integrada", "USB", "OBS Virtual Camera", "Capturadora"];
@@ -369,6 +395,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(await page.locator("#cam1select").inputValue(), "cam-0");
       assert.equal(await page.locator("#micselect").inputValue(), "mic-2");
       assert.equal(await page.evaluate(() => Boolean(streams.cam1?.getVideoTracks().some(t => t.readyState === "live") && nodes.mic)), true);
+      await page.locator('.recorder-jump a[href="#audioConsolePro"]').click();
       const micPro = page.locator('[data-audio-key="mic"]');
       assert.equal(await micPro.count(), 1);
       await micPro.locator('[data-pro="mute"]').click();
@@ -465,7 +492,13 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(await toneB.count(), 0);
       await micPro.locator('[data-pro="mute"]').click();
       assert.equal(await micPro.locator('[data-pro="mute"]').getAttribute("aria-pressed"), "false");
+      // Closing Audio PRO must not disconnect the microphone or alter the capture graph.
+      await page.locator("#recorderAudioMenu > summary").click();
+      assert.equal(await micPro.isVisible(), false);
+      assert.equal(await page.evaluate(() => Boolean(nodes.mic && streams.mic.active)), true);
+      await page.locator('.recorder-jump a[href="#profile"]').click();
       await page.locator("#disk").uncheck();
+      await page.locator("#recorderProfile > summary").click();
       await page.locator("#start").click();
       await page.waitForFunction(() => typeof rec !== "undefined" && rec?.state === "recording");
       await page.waitForTimeout(1100);
@@ -479,6 +512,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
   await page.goto(`${webUrl}/produccion/wab`);
   assert.equal(new URL(page.url()).hash, "#wabStudio");
   assert.equal(new URL(page.url()).pathname, "/produccion/recorder-pro");
+  await page.locator("#wabStart").waitFor({state:"visible"});
   await page.goto(`${webUrl}/equipos`);
   await page.getByRole("heading", { name: "Organización y membresía" }).waitFor();
   await page.close();
