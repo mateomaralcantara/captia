@@ -36,6 +36,47 @@ body > header > a[href="/#harness"] { display:none !important; }
 .recorder-subcategory>summary{font-size:14px;background:#0a1521;border-radius:9px}
 #cc-live>.panel{align-self:start}
 @media(max-width:1000px){#cc-live>.recorder-program{grid-row:1}}
+</style>
+<style>
+#cc-live{--dock-left:23%;--dock-right:22%;--program-height:44vh;gap:10px;align-items:start}
+#cc-live>.panel{min-width:0}
+#cc-live .recorder-program .monitor{height:var(--program-height);min-height:120px;max-height:65vh}
+#cc-live .recorder-program .monitor canvas{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain}
+#cc-live .recorder-program{min-width:0;z-index:2}
+#frameOverlay{position:absolute;pointer-events:none;display:none;border:2px dashed #45e3cb;box-shadow:0 0 0 1px #001b20}
+#frameOverlay:after{content:'';position:absolute;right:-5px;bottom:-5px;width:11px;height:11px;border:1px solid #08121d;background:#45e3cb}
+#canvas[data-edit="true"]{touch-action:none;cursor:move}
+#dockControls label{margin:3px 0}
+#dockControls input[type=range]{padding:2px}
+#programDockTools{margin:4px 0}
+#programDockTools button{padding:6px 8px}
+#frameEditor .frame-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}
+#frameEditor .frame-grid input{padding:4px}
+#cc-live>.panel:first-child,#cc-live>.panel:last-child{scrollbar-width:thin}
+#cc-live.program-expanded{grid-template-columns:minmax(0,1fr)}
+#cc-live.program-expanded>.panel:first-child,#cc-live.program-expanded>.panel:last-child{display:none}
+#cc-live.program-expanded .recorder-program{grid-column:1}
+#cc-live.program-expanded .recorder-program .monitor{height:65vh;max-height:65vh}
+body.captia-studio-open #cc-live.program-expanded .recorder-program .monitor{max-height:none;flex-basis:65vh}
+@media(min-width:800px){
+ main{max-width:none}
+ #cc-live{grid-template-columns:minmax(0,var(--dock-left)) minmax(0,1fr) minmax(0,var(--dock-right))}
+ #cc-live>.recorder-program{grid-row:auto;position:sticky;top:calc(var(--captia-global-height,48px) + 8px)}
+ #cc-live>.panel:first-child,#cc-live>.panel:last-child{max-height:calc(100dvh - var(--captia-global-height,48px) - 20px);overflow:auto}
+}
+body.captia-studio-open{overflow:hidden}
+body.captia-studio-open #cc-live{position:fixed;inset:calc(var(--captia-global-height,48px) + 8px) 8px 8px;z-index:40;background:var(--bg);padding:6px;border:1px solid var(--line);border-radius:12px;overflow:auto;align-items:stretch}
+body.captia-studio-open #cc-live>.panel{max-height:100%;overflow:auto}
+body.captia-studio-open #cc-live>.recorder-program{position:relative;top:auto;display:flex;flex-direction:column;overflow:auto}
+body.captia-studio-open #cc-live .recorder-program .monitor{flex:1 0 var(--program-height);max-height:none}
+body.captia-studio-open #audioConsolePro .pro-deck{grid-template-columns:1fr}
+body.captia-studio-open #recorderAudioMenu{padding:5px}
+@media(max-width:799px){
+ #cc-live{grid-template-columns:1fr}
+ #cc-live>.recorder-program{grid-row:1;position:sticky;top:var(--captia-global-height,48px);max-height:70dvh;overflow:auto}
+ #cc-live .recorder-program .monitor{max-height:38dvh}
+ body.captia-studio-open #cc-live>.recorder-program{position:sticky;top:0;max-height:70dvh}
+}
 </style></head><body><!-- CAPTIA GLOBAL NAV 1.0 START -->
 <div id="captia-global-nav" role="navigation" aria-label="Modulos principales CAPTIA"><a href="/" target="_self">CAPTIA OS</a><a href="/monseo" target="_self">MonSEO</a><a href="/recorder-pro" target="_self" aria-current="page">Cinema Recorder</a><a href="/studio-pro" target="_self">Supra Studio</a><a href="/clipper-pro" target="_self">Clipper PRO</a><a href="/lab-pro" target="_self">Video &amp; Audio Lab</a><a href="/publisher-pro" target="_self">Publisher Harness</a><a href="/harness" target="_self">Harness Central</a></div>
 <script id="captia-global-nav-guard">document.getElementById('captia-global-nav').addEventListener('click',function(e){const a=e.target.closest('a');if(!a||a.hasAttribute('aria-current'))return;if((typeof active==='function'&&active())||(typeof busy!=='undefined'&&busy)){e.preventDefault();alert('Finaliza la grabación o la operación activa antes de cambiar de módulo.');}});</script>
@@ -46,7 +87,7 @@ body > header > a[href="/#harness"] { display:none !important; }
 <p class="muted" id="projectActive">Sesión sin proyecto</p><p id="projectStatus" role="status" class="muted">Los estudios se guardan en este navegador. Las conexiones físicas requieren autorización. No se sincronizan con la nube.</p>
 <button type="button" id="projectPrepareAudio" hidden>Preparar música y efectos guardados</button>
 <details class="recorder-fold"><summary>Diseñador de escenas</summary><div class="recorder-fold-body"><label>Nombre de escena<input id="projectSceneTitle" maxlength="80" placeholder="Introducción"></label><button type="button" id="projectSceneAdd">Añadir escena desde la vista actual</button><p class="muted">Guarda el encuadre, rótulo y ajustes de imagen actuales. Las escenas usan las fuentes activadas y los recursos del proyecto.</p><div id="projectSceneList"></div></div></details>
-</div></details><div class="grid" id="cc-live"><section class="panel"><h2>01 / Fuentes</h2><fieldset id="sourceControls"><button type="button" id="devices">Detectar dispositivos</button><p id="deviceStatus" class="muted" role="status"></p><details class="recorder-fold"><summary>Cámaras locales / USB</summary><div class="recorder-fold-body"><label for="cam1select">Cámara 1</label><select id="cam1select"><option value="">Predeterminada</option></select><button id="cam1">Activar cámara 1</button><label for="cam2select">Cámara 2</label><select id="cam2select"><option value="">Predeterminada</option></select><button id="cam2">Activar cámara 2</button></div></details><details class="recorder-fold"><summary>Micrófono local / USB</summary><div class="recorder-fold-body"><label for="micselect">Micrófono</label><select id="micselect"><option value="">Predeterminado</option></select><button id="mic">Activar micrófono</button></div></details><details class="recorder-fold"><summary>Compartir pantalla</summary><div class="recorder-fold-body"><label>Pantalla / ventana / pestaña</label><button id="screen">Compartir pantalla</button></div></details><button id="release" type="button">Desactivar todas las fuentes</button><p class="muted">Activa el audio al compartir si el navegador lo permite. Las cámaras necesitan permiso explícito.</p></fieldset>
+</div></details><div class="grid" id="cc-live"><section class="panel"><h2>01 / Fuentes</h2><fieldset id="sourceControls"><button type="button" id="devices">Detectar dispositivos</button><p id="deviceStatus" class="muted" role="status"></p><details class="recorder-fold"><summary>Cámaras locales / USB</summary><div class="recorder-fold-body"><label for="cam1select">Cámara 1</label><select id="cam1select"><option value="">Predeterminada</option></select><button id="cam1">Activar cámara 1</button><label for="cam2select">Cámara 2</label><select id="cam2select"><option value="">Predeterminada</option></select><button id="cam2">Activar cámara 2</button></div></details><details class="recorder-fold"><summary>Micrófono local / USB</summary><div class="recorder-fold-body"><label for="micselect">Micrófono</label><select id="micselect"><option value="">Predeterminado</option></select><button id="mic">Activar micrófono</button></div></details><details class="recorder-fold"><summary>Compartir pantalla</summary><div class="recorder-fold-body"><label>Pantalla / ventana / pestaña</label><button id="screen">Compartir pantalla / pestaña</button><button id="screenWindow" type="button">Compartir ventana</button><p class="muted">Selecciona la ventana que quieres capturar en el diálogo del navegador.</p></div></details><button id="release" type="button">Desactivar todas las fuentes</button><p class="muted">Activa el audio al compartir si el navegador lo permite. Las cámaras necesitan permiso explícito.</p></fieldset>
 <details class="recorder-fold" id="recorderWireless"><summary>Cámaras y micrófonos inalámbricos · WAB</summary><section class="recorder-fold-body" id="wabStudio">
 <style>
 #wabCards { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
@@ -123,8 +164,8 @@ body > header > a[href="/#harness"] { display:none !important; }
 <small>Limitador de picos activo. El micrófono local solicita reducción de ruido y cancelación de eco si son compatibles.</small>
 </div></details>
 <details class="recorder-fold" id="recorderScenes"><summary>Escenas en directo</summary><div class="recorder-fold-body"><div class="shots" id="scenes"><button data-scene="cam1">Cámara 1</button><button data-scene="cam2">Cámara 2</button><button data-scene="screen">Pantalla</button><button data-scene="pip">Pantalla + cámara</button><button data-scene="dual">Doble cámara</button><button data-scene="slate">Claqueta</button></div></div></details><details class="recorder-fold" id="recorderIdentity"><summary>Identidad visual</summary><div class="recorder-fold-body"><label>Título / rótulo</label><input id="title" maxlength="100" placeholder="Nombre de la producción"><label>Logo (PNG, JPG, WebP)</label><input id="logo" type="file" accept="image/png,image/jpeg,image/webp"><button id="clearLogo">Quitar logo</button><label><input id="guides" type="checkbox"> Guías de tercios (solo monitor)</label></div></details></section>
-<section class="panel recorder-program"><div class="row"><h2 class="grow">02 / Monitor de programa</h2><span id="recstate" class="muted">PREVIA</span></div><div class="monitor"><canvas id="canvas" width="1280" height="720"></canvas><div id="guideLayer" class="guides"></div></div><div class="row section"><span class="clock" id="clock">00:00:00</span><span class="grow"></span><span id="bytes" class="muted">0 MB</span><span id="sceneName" class="muted">Cámara 1</span></div><div id="projectSceneBar" class="row section" aria-label="Escenas guardadas"></div><div class="row section"><button class="rec" id="start">● Grabar</button><button id="pause" disabled>Pausar</button><button id="stop" disabled>Finalizar</button><button id="snapshot">Fotograma JPG</button><button id="mark" disabled>Marcar toma</button></div><p id="status" class="status muted" role="status">Activa una fuente antes de grabar.</p><div class="row"><button id="save" disabled>Descargar original</button><button id="import" class="primary" disabled>Incorporar a CAPTIA</button></div><div id="result" class="section"></div><details class="recorder-fold" id="recorderMarkers"><summary>Marcadores de producción</summary><div class="recorder-fold-body"><div id="markers" class="muted">Sin marcadores.</div><button id="notes" disabled>Descargar reporte JSON</button></div></details></section>
-<section class="panel"><h2>Configuración</h2><details class="recorder-fold" id="recorderProfile"><summary>Perfil de grabación</summary><div class="recorder-fold-body"><fieldset id="profile"><label>Nombre de la producción</label><input id="name" value="Rodaje CAPTIA" maxlength="100"><label>Relación de aspecto</label><select id="ratio"><option>16:9</option><option>9:16</option><option>1:1</option></select><label>Resolución del lienzo</label><select id="quality"><option value="480">480p · ligero</option><option value="720" selected>720p · recomendado</option><option value="1080">1080p · prueba de rendimiento</option></select><label>FPS objetivo</label><select id="fps"><option>24</option><option>25</option><option selected>30</option></select><label>Bitrate objetivo</label><select id="bitrate"><option value="2">2 Mbps</option><option value="4" selected>4 Mbps</option><option value="8">8 Mbps</option><option value="12">12 Mbps</option></select><label>Duración máxima</label><select id="limit"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="20">20 min</option><option value="30">30 min</option></select><label><input id="disk" type="checkbox" checked> Guardar progresivamente en disco (Chrome/Edge compatibles)</label></fieldset></div></details><details class="recorder-fold" id="recorderGain"><summary>Ganancia de entradas</summary><div class="recorder-fold-body"><p><a href="#audioConsolePro">Abrir Audio Console PRO</a></p><label>Micrófono · ganancia <span id="micval">100%</span></label><input type="range" id="micgain" min="0" max="150" value="100"><div class="meter"><div id="micmeter"></div></div><label>Audio compartido · ganancia <span id="sysval">100%</span></label><input type="range" id="sysgain" min="0" max="150" value="100"><div class="meter"><div id="sysmeter"></div></div><small>0% silencia la entrada. No se reproduce el micrófono por los altavoces.</small></div></details><details class="recorder-fold" id="recorderImage"><summary>Imagen</summary><div class="recorder-fold-body"><label>Brillo</label><input id="bright" type="range" min="70" max="130" value="100"><label>Contraste</label><input id="contrast" type="range" min="70" max="140" value="100"><label>Saturación</label><input id="sat" type="range" min="0" max="160" value="100"><label><input type="checkbox" id="mirror"> Espejo de cámaras</label></div></details><p class="muted">Usa 720p y una cámara en equipos modestos. Mantén la ventana de grabación visible. No es un grabador RAW; el ISO opcional tiene límites de memoria y sincronización.</p></section></div>
+<section class="panel recorder-program"><div class="row"><h2 class="grow">02 / Monitor de programa</h2><span id="recstate" class="muted">PREVIA</span></div><div id="programDockTools" class="row"><button id="studioDock" type="button" aria-pressed="false">Modo estudio</button><button id="programExpand" type="button" aria-pressed="false">Ampliar monitor</button><label><input id="frameEdit" type="checkbox"> Editar encuadre</label><select id="frameTarget" aria-label="Fuente para encuadrar" style="width:auto"><option value="cam">Cámara</option><option value="screen">Ventana</option></select></div><div class="monitor" id="programMonitor"><canvas id="canvas" width="1280" height="720"></canvas><div id="guideLayer" class="guides"></div><div id="frameOverlay" aria-hidden="true"></div></div><div class="row section"><span class="clock" id="clock">00:00:00</span><span class="grow"></span><span id="bytes" class="muted">0 MB</span><span id="sceneName" class="muted">Cámara 1</span></div><div id="projectSceneBar" class="row section" aria-label="Escenas guardadas"></div><div class="row section"><button class="rec" id="start">● Grabar</button><button id="pause" disabled>Pausar</button><button id="stop" disabled>Finalizar</button><button id="snapshot">Fotograma JPG</button><button id="mark" disabled>Marcar toma</button></div><p id="status" class="status muted" role="status">Activa una fuente antes de grabar.</p><div class="row"><button id="save" disabled>Descargar original</button><button id="import" class="primary" disabled>Incorporar a CAPTIA</button></div><div id="result" class="section"></div><details class="recorder-fold" id="recorderMarkers"><summary>Marcadores de producción</summary><div class="recorder-fold-body"><div id="markers" class="muted">Sin marcadores.</div><button id="notes" disabled>Descargar reporte JSON</button></div></details></section>
+<section class="panel" id="studioSettings"><h2>Configuración</h2><details class="recorder-fold" id="dockControls"><summary>Tamaño de paneles</summary><div class="recorder-fold-body"><label>Fuentes <input id="dockLeft" type="range" min="15" max="30" value="23"></label><label>Configuración <input id="dockRight" type="range" min="15" max="30" value="22"></label><label>Altura del monitor <input id="dockHeight" type="range" min="25" max="65" value="44"></label><button id="dockReset" type="button">Restablecer espacio de trabajo</button></div></details><details class="recorder-fold" id="frameEditor"><summary>Encuadre de ventana y cámaras</summary><div class="recorder-fold-body"><p class="muted">En Pantalla + cámara, ajusta cada rectángulo o arrastra su borde inferior derecho en Editar encuadre.</p><h3>Ventana</h3><div class="frame-grid"><label>X (%)<input id="screenFrameX" type="number" min="0" max="100" step="0.1" value="0"></label><label>Y (%)<input id="screenFrameY" type="number" min="0" max="100" step="0.1" value="0"></label><label>Ancho (%)<input id="screenFrameW" type="number" min="10" max="100" step="0.1" value="100"></label><label>Alto (%)<input id="screenFrameH" type="number" min="10" max="100" step="0.1" value="100"></label></div><label>Ajuste de imagen<select id="screenFrameFit"><option value="contain">Completa</option><option value="cover">Rellenar (recortar bordes)</option></select></label><h3>Cámara</h3><div class="frame-grid"><label>X (%)<input id="camFrameX" type="number" min="0" max="100" step="0.1" value="70"></label><label>Y (%)<input id="camFrameY" type="number" min="0" max="100" step="0.1" value="70"></label><label>Ancho (%)<input id="camFrameW" type="number" min="10" max="100" step="0.1" value="28"></label><label>Alto (%)<input id="camFrameH" type="number" min="10" max="100" step="0.1" value="28"></label></div><label>Ajuste de imagen<select id="camFrameFit"><option value="contain">Completa</option><option value="cover">Rellenar (recortar bordes)</option></select></label><label>División doble cámara (%)<input id="dualSplit" type="range" min="15" max="85" value="50"></label><button id="frameReset" type="button">Restablecer encuadre</button></div></details><details class="recorder-fold" id="recorderProfile"><summary>Perfil de grabación</summary><div class="recorder-fold-body"><fieldset id="profile"><label>Nombre de la producción</label><input id="name" value="Rodaje CAPTIA" maxlength="100"><label>Relación de aspecto</label><select id="ratio"><option>16:9</option><option>9:16</option><option>1:1</option></select><label>Resolución del lienzo</label><select id="quality"><option value="480">480p · ligero</option><option value="720" selected>720p · recomendado</option><option value="1080">1080p · prueba de rendimiento</option></select><label>FPS objetivo</label><select id="fps"><option>24</option><option>25</option><option selected>30</option></select><label>Bitrate objetivo</label><select id="bitrate"><option value="2">2 Mbps</option><option value="4" selected>4 Mbps</option><option value="8">8 Mbps</option><option value="12">12 Mbps</option></select><label>Duración máxima</label><select id="limit"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="20">20 min</option><option value="30">30 min</option></select><label><input id="disk" type="checkbox" checked> Guardar progresivamente en disco (Chrome/Edge compatibles)</label></fieldset></div></details><details class="recorder-fold" id="recorderGain"><summary>Ganancia de entradas</summary><div class="recorder-fold-body"><p><a href="#audioConsolePro">Abrir Audio Console PRO</a></p><label>Micrófono · ganancia <span id="micval">100%</span></label><input type="range" id="micgain" min="0" max="150" value="100"><div class="meter"><div id="micmeter"></div></div><label>Audio compartido · ganancia <span id="sysval">100%</span></label><input type="range" id="sysgain" min="0" max="150" value="100"><div class="meter"><div id="sysmeter"></div></div><small>0% silencia la entrada. No se reproduce el micrófono por los altavoces.</small></div></details><details class="recorder-fold" id="recorderImage"><summary>Imagen</summary><div class="recorder-fold-body"><label>Brillo</label><input id="bright" type="range" min="70" max="130" value="100"><label>Contraste</label><input id="contrast" type="range" min="70" max="140" value="100"><label>Saturación</label><input id="sat" type="range" min="0" max="160" value="100"><label><input type="checkbox" id="mirror"> Espejo de cámaras</label></div></details><p class="muted">Usa 720p y una cámara en equipos modestos. Mantén la ventana de grabación visible. No es un grabador RAW; el ISO opcional tiene límites de memoria y sincronización.</p></section></div>
 <details class="panel section recorder-category" id="recorderAudioMenu"><summary>Audio Console PRO</summary><section class="recorder-category-body" id="audioConsolePro" aria-labelledby="proAudioTitle">
 <style>
 #audioConsolePro .pro-deck{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,250px);gap:12px}
@@ -265,19 +306,37 @@ document.addEventListener('visibilitychange',refreshInputs);
 refreshInputs();
 function disconnect(key){if(nodes[key]){if(typeof detachProAudio==='function')detachProAudio(key);for(const part of [nodes[key].source,nodes[key].gain,nodes[key].analyser,nodes[key].recordGate,nodes[key].monitorGate])part.disconnect();delete nodes[key]}if(streams[key]){streams[key].getTracks().forEach(t=>t.stop());delete streams[key]}if(videos[key]){videos[key].remove();delete videos[key]}}
 function requireMixer(){if(typeof initAudio!=='function'||typeof linkAudio!=='function')throw Error('No se cargó cinema-mixer.js. Abre Cinema Recorder desde el servidor CAPTIA y recarga la página.')}
-async function connect(key){if(active()||busy)return;if(window.captiaQrCameraBusy?.())return msg('Cierra el escáner QR antes de activar fuentes.');busy=true;let s;try{if(key==='mic'||key==='screen')requireMixer();if(key==='screen'){const devices=mediaApi();if(!devices.getDisplayMedia)throw Error('El navegador no admite compartir pantalla.');s=await devices.getDisplayMedia({video:{frameRate:{ideal:30,max:30}},audio:true})}else{const id=$(key+'select').value;if(id.startsWith('wab-video-')&&(key==='cam1'||key==='cam2')){setScene(key);msg(videos[id]?'Cámara inalámbrica seleccionada.':'Seleccionada. Esperando video del teléfono.');return}if(key==='mic'&&id&&Object.keys(streams).some(k=>k.startsWith('local-')&&streams[k].getAudioTracks()[0]?.getSettings().deviceId===id))throw Error('Esta entrada de audio ya está activa en el mezclador.');if(key==='mic')s=await mediaApi('microphone').getUserMedia({audio:{...(id?{deviceId:{exact:id}}:{}),echoCancellation:true,noiseSuppression:true,autoGainControl:false}});else s=await mediaApi('camera').getUserMedia({video:{...(id?{deviceId:{exact:id}}:{}),width:{ideal:Number($('quality').value)*16/9},height:{ideal:Number($('quality').value)},frameRate:{ideal:Number($('fps').value),max:30}},audio:false})}
+async function connect(key,displayHint){if(active()||busy)return;if(window.captiaQrCameraBusy?.())return msg('Cierra el escáner QR antes de activar fuentes.');busy=true;let s;try{if(key==='mic'||key==='screen')requireMixer();if(key==='screen'){const devices=mediaApi();if(!devices.getDisplayMedia)throw Error('El navegador no admite compartir pantalla.');s=await devices.getDisplayMedia({video:{frameRate:{ideal:30,max:30},...(displayHint?{displaySurface:displayHint}:{})},audio:true})}else{const id=$(key+'select').value;if(id.startsWith('wab-video-')&&(key==='cam1'||key==='cam2')){setScene(key);msg(videos[id]?'Cámara inalámbrica seleccionada.':'Seleccionada. Esperando video del teléfono.');return}if(key==='mic'&&id&&Object.keys(streams).some(k=>k.startsWith('local-')&&streams[k].getAudioTracks()[0]?.getSettings().deviceId===id))throw Error('Esta entrada de audio ya está activa en el mezclador.');if(key==='mic')s=await mediaApi('microphone').getUserMedia({audio:{...(id?{deviceId:{exact:id}}:{}),echoCancellation:true,noiseSuppression:true,autoGainControl:false}});else s=await mediaApi('camera').getUserMedia({video:{...(id?{deviceId:{exact:id}}:{}),width:{ideal:Number($('quality').value)*16/9},height:{ideal:Number($('quality').value)},frameRate:{ideal:Number($('fps').value),max:30}},audio:false})}
  disconnect(key);streams[key]=s;if(s.getVideoTracks().length){const v=document.createElement('video');v.className='hiddenvideo';v.muted=true;v.playsInline=true;v.srcObject=s;document.body.append(v);videos[key]=v;await v.play()}
  if(s.getAudioTracks().length){await initAudio();linkAudio(key,s)}for(const t of s.getTracks())t.onended=()=>{if(streams[key]===s){msg((names[key]||'Micrófono')+' desconectado');if(active())stopRecording();disconnect(key)}};await enumerate().then(value=>{deviceStatus.textContent=value;},error=>{deviceStatus.textContent=captureError(error);});msg((names[key]||'Micrófono')+' disponible'+(key==='screen'&&!s.getAudioTracks().length?' (sin audio compartido)':''));if(key==='screen')setScene('screen');if(key.startsWith('cam'))setScene(key)
  }catch(e){if(s&&streams[key]===s)disconnect(key);msg('No se pudo activar '+(names[key]||'Micrófono')+': '+captureError(e))}finally{busy=false}}
-for(const k of ['cam1','cam2','mic','screen'])$(k).onclick=()=>connect(k);$('release').onclick=()=>{if(active()||busy)return;Object.keys(streams).filter(k=>!k.startsWith('wab-')).forEach(disconnect);msg('Cámaras, micrófono y pantalla desactivados.');};
-function setScene(k){scene=k;$('sceneName').textContent=names[k];document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('active',b.dataset.scene===k))}document.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>setScene(b.dataset.scene));setScene(scene);
+for(const k of ['cam1','cam2','mic','screen'])$(k).onclick=()=>connect(k);$('screenWindow').onclick=()=>connect('screen','window');$('release').onclick=()=>{if(active()||busy)return;Object.keys(streams).filter(k=>!k.startsWith('wab-')).forEach(disconnect);msg('Cámaras, micrófono y pantalla desactivados.');};
+function setScene(k){scene=k;$('sceneName').textContent=names[k];document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('active',b.dataset.scene===k));window.captiaUpdateFrameEditor?.()}document.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>setScene(b.dataset.scene));setScene(scene);
 function resize(){if(active())return;let q=Number($('quality').value),wide=Math.round(q*16/9/2)*2;let r=$('ratio').value;canvas.width=r==='16:9'?wide:q;canvas.height=r==='9:16'?wide:q}for(const k of ['quality','ratio'])$(k).onchange=resize;resize();
 function videoSource(key) {
     const selection = key === 'cam1' || key === 'cam2' ? $(key+'select').value : '';
     return videos[selection.startsWith('wab-video-') ? selection : key];
 }
-function drawSource(key,x,y,w,h){let v=videoSource(key);ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.fillStyle='#080e17';ctx.fillRect(x,y,w,h);if(v&&v.readyState>=2&&v.videoWidth){let s=Math.min(w/v.videoWidth,h/v.videoHeight),vw=v.videoWidth*s,vh=v.videoHeight*s;ctx.filter=`brightness(${$('bright').value}%) contrast(${$('contrast').value}%) saturate(${$('sat').value}%)`;ctx.translate(x+w/2,y+h/2);if(key.startsWith('cam')&&$('mirror').checked)ctx.scale(-1,1);ctx.drawImage(v,-vw/2,-vh/2,vw,vh)}else{ctx.fillStyle='#9ab0bf';ctx.font=`${Math.max(14,w/30)}px sans-serif`;ctx.textAlign='center';ctx.fillText(names[key]+' · sin fuente',x+w/2,y+h/2)}ctx.restore()}
-function draw(){let w=canvas.width,h=canvas.height;ctx.fillStyle='#080e17';ctx.fillRect(0,0,w,h);if(scene==='pip'){drawSource('screen',0,0,w,h);let pw=w*.28,ph=pw*9/16;ctx.fillStyle='#45e3cb';ctx.fillRect(w-pw-16,h-ph-16,pw+4,ph+4);drawSource('cam1',w-pw-14,h-ph-14,pw,ph)}else if(scene==='dual'){if(w>=h){drawSource('cam1',0,0,w/2,h);drawSource('cam2',w/2,0,w/2,h)}else{drawSource('cam1',0,0,w,h/2);drawSource('cam2',0,h/2,w,h/2)}}else if(scene==='slate'){ctx.fillStyle='#45e3cb';ctx.textAlign='center';ctx.font=`bold ${Math.round(w*.05)}px sans-serif`;ctx.fillText('CAPTIA · CLAQUETA',w/2,h*.38,w*.9);ctx.font=`${Math.round(w*.035)}px sans-serif`;ctx.fillText($('name').value,w/2,h*.5,w*.9);ctx.fillText(new Date().toLocaleString(),w/2,h*.60,w*.9)}else drawSource(scene,0,0,w,h);
+
+const compositionDefaults={screenFrameX:0,screenFrameY:0,screenFrameW:100,screenFrameH:100,screenFrameFit:'contain',camFrameX:70,camFrameY:70,camFrameW:28,camFrameH:28,camFrameFit:'contain',dualSplit:50};
+const compositionFields=Object.keys(compositionDefaults);
+function clampFrame(n,min,max){return Math.min(max,Math.max(min,Number.isFinite(n)?n:min))}
+function compositionRect(key){
+    const value=axis=>{const el=$(key+'Frame'+axis);return el.value===''?compositionDefaults[key+'Frame'+axis]:Number(el.value)};
+    const w=clampFrame(value('W'),10,100),h=clampFrame(value('H'),10,100);
+    return {x:clampFrame(value('X'),0,100-w),y:clampFrame(value('Y'),0,100-h),w,h};
+}
+function compositionScale(key,w,h,vw,vh){
+    const field=key==='screen'?'screenFrameFit':key==='cam1'&&scene==='pip'?'camFrameFit':null;
+    return (field&&$(field).value==='cover'?Math.max:Math.min)(w/vw,h/vh);
+}
+function drawComposition(key,slot,w,h,border=false){
+    const r=compositionRect(slot),x=r.x*w/100,y=r.y*h/100,rw=r.w*w/100,rh=r.h*h/100;
+    if(border){ctx.fillStyle='#45e3cb';ctx.fillRect(x-2,y-2,rw+4,rh+4)}
+    drawSource(key,x,y,rw,rh);
+}
+function drawSource(key,x,y,w,h){let v=videoSource(key);ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.fillStyle='#080e17';ctx.fillRect(x,y,w,h);if(v&&v.readyState>=2&&v.videoWidth){let s=compositionScale(key,w,h,v.videoWidth,v.videoHeight),vw=v.videoWidth*s,vh=v.videoHeight*s;ctx.filter=`brightness(${$('bright').value}%) contrast(${$('contrast').value}%) saturate(${$('sat').value}%)`;ctx.translate(x+w/2,y+h/2);if(key.startsWith('cam')&&$('mirror').checked)ctx.scale(-1,1);ctx.drawImage(v,-vw/2,-vh/2,vw,vh)}else{ctx.fillStyle='#9ab0bf';ctx.font=`${Math.max(14,w/30)}px sans-serif`;ctx.textAlign='center';ctx.fillText(names[key]+' · sin fuente',x+w/2,y+h/2)}ctx.restore()}
+function draw(){let w=canvas.width,h=canvas.height;ctx.fillStyle='#080e17';ctx.fillRect(0,0,w,h);if(scene==='pip'){drawComposition('screen','screen',w,h);drawComposition('cam1','cam',w,h,true)}else if(scene==='dual'){const f=clampFrame(Number($('dualSplit').value),15,85)/100;if(w>=h){drawSource('cam1',0,0,w*f,h);drawSource('cam2',w*f,0,w*(1-f),h)}else{drawSource('cam1',0,0,w,h*f);drawSource('cam2',0,h*f,w,h*(1-f))}}else if(scene==='slate'){ctx.fillStyle='#45e3cb';ctx.textAlign='center';ctx.font=`bold ${Math.round(w*.05)}px sans-serif`;ctx.fillText('CAPTIA · CLAQUETA',w/2,h*.38,w*.9);ctx.font=`${Math.round(w*.035)}px sans-serif`;ctx.fillText($('name').value,w/2,h*.5,w*.9);ctx.fillText(new Date().toLocaleString(),w/2,h*.60,w*.9)}else drawSource(scene,0,0,w,h);
  if(logo){const scale=Math.min(w*.15/logo.width,h*.12/logo.height);ctx.drawImage(logo,w-logo.width*scale-w*.025,h*.025,logo.width*scale,logo.height*scale)}let title=$('title').value.trim();if(title){const fs=Math.round(w*.028),bh=fs*2.1;ctx.fillStyle='#08121de8';ctx.fillRect(w*.04,h-bh-h*.04,w*.92,bh);ctx.fillStyle='#45e3cb';ctx.fillRect(w*.04,h-bh-h*.04,Math.max(4,w*.007),bh);ctx.fillStyle='#fff';ctx.font=`bold ${fs}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(title,w/2,h-bh/2-h*.04,w*.86);ctx.textBaseline='alphabetic'}}
 function meter(key,id,gainid,val){const n=nodes[key];const g=Number($(gainid).value)/100;$(val).textContent=Math.round(g*100)+'%';if(!n){$(id).style.width='0%';return}n.gain.gain.value=g;n.analyser.getFloatTimeDomainData(n.buf);let peak=0;for(const x of n.buf)peak=Math.max(peak,Math.abs(x));$(id).style.width=Math.max(0,Math.min(100,(20*Math.log10(Math.max(peak,0.00001))+60)/60*100))+'%'}
 function loop(){const t=performance.now();if(t-lastFrame>=1000/Number($('fps').value)-2){draw();lastFrame=t}if(active()){$('clock').textContent=stamp(time());if(time()>=Number($('limit').value)*60000)stopRecording()}meter('mic','micmeter','micgain','micval');meter('screen','sysmeter','sysgain','sysval');requestAnimationFrame(loop)}requestAnimationFrame(loop);
@@ -307,7 +366,7 @@ let bg=null,lut=null;const processCanvas=document.createElement('canvas'),pc=pro
 function parseLut(text){let n=0,values=[];for(let raw of text.split(/\r?\n/)){let line=raw.split('#')[0].trim();if(!line||line.startsWith('TITLE'))continue;let a=line.split(/\s+/);if(a[0]==='LUT_3D_SIZE'){n=Number(a[1]);if(!Number.isInteger(n)||n<2||n>33)throw Error('LUT 3D: tamaño 2 a 33');continue}if(a[0]==='DOMAIN_MIN'||a[0]==='DOMAIN_MAX'){if(a.length!==4||a.slice(1).some(v=>Number(v)!==(a[0]==='DOMAIN_MIN'?0:1)))throw Error('Solo dominio RGB 0–1');continue}if(a.length!==3||a.some(x=>!Number.isFinite(Number(x))))throw Error('Formato LUT 3D incompatible');values.push(...a.map(Number));if(values.length>33**3*3)throw Error('LUT demasiado grande')}if(!n||values.length!==n**3*3)throw Error('LUT incompleto');return {n,values:new Float32Array(values)}}
 $('lutFile').onchange=async()=>{try{let f=$('lutFile').files[0];if(!f)return;if(f.size>4*1024**2)throw Error('Máximo 4 MB');lut=parseLut(await f.text());$('lutStatus').textContent=`LUT ${lut.n}³ activo (muestreo vecino más próximo)`}catch(e){lut=null;$('lutStatus').textContent=e.message}};$('lutClear').onclick=()=>{lut=null;$('lutFile').value='';$('lutStatus').textContent='Sin LUT'};
 function processed(v){let scale=Math.min(1,640/Math.max(v.videoWidth,v.videoHeight)),w=Math.max(2,Math.round(v.videoWidth*scale)),h=Math.max(2,Math.round(v.videoHeight*scale));if(fg.width!==w||fg.height!==h){fg.width=processCanvas.width=w;fg.height=processCanvas.height=h}fc.drawImage(v,0,0,w,h);let im=fc.getImageData(0,0,w,h),d=im.data,key=$('keyOn').checked,c=$('keyColor').value,kr=parseInt(c.slice(1,3),16),kg=parseInt(c.slice(3,5),16),kb=parseInt(c.slice(5,7),16),tol=Number($('keyTolerance').value),soft=Number($('keySoft').value);for(let i=0;i<d.length;i+=4){let r=d[i],g=d[i+1],b=d[i+2];if(key){let dist=Math.hypot(r-kr,g-kg,b-kb);d[i+3]=Math.round(255*clamp((dist-tol)/soft,0,1))}if(lut){let n=lut.n,ix=(Math.round(r/255*(n-1))+Math.round(g/255*(n-1))*n+Math.round(b/255*(n-1))*n*n)*3;for(let j=0;j<3;j++)d[i+j]=clamp(lut.values[ix+j]*255)}}fc.putImageData(im,0,0);pc.fillStyle='#101820';pc.fillRect(0,0,w,h);if(key&&bg){let s=Math.max(w/bg.width,h/bg.height);pc.drawImage(bg,(w-bg.width*s)/2,(h-bg.height*s)/2,bg.width*s,bg.height*s)}pc.drawImage(fg,0,0);return processCanvas}
-const originalDraw=drawSource;drawSource=function(key,x,y,w,h){const v=videos[key];if(!key.startsWith('cam')||(!lut&&!$('keyOn').checked)||!v||v.readyState<2||!v.videoWidth)return originalDraw(key,x,y,w,h);let p;try{p=processed(v)}catch(e){msg('Error en chroma/LUT: '+e.message);$('keyOn').checked=false;lut=null;return originalDraw(key,x,y,w,h)}ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.fillStyle='#080e17';ctx.fillRect(x,y,w,h);let s=Math.min(w/p.width,h/p.height);ctx.filter=`brightness(${$('bright').value}%) contrast(${$('contrast').value}%) saturate(${$('sat').value}%)`;ctx.translate(x+w/2,y+h/2);if($('mirror').checked)ctx.scale(-1,1);ctx.drawImage(p,-p.width*s/2,-p.height*s/2,p.width*s,p.height*s);ctx.restore()};
+const originalDraw=drawSource;drawSource=function(key,x,y,w,h){const v=videoSource(key);if(!key.startsWith('cam')||(!lut&&!$('keyOn').checked)||!v||v.readyState<2||!v.videoWidth)return originalDraw(key,x,y,w,h);let p;try{p=processed(v)}catch(e){msg('Error en chroma/LUT: '+e.message);$('keyOn').checked=false;lut=null;return originalDraw(key,x,y,w,h)}ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.fillStyle='#080e17';ctx.fillRect(x,y,w,h);let s=compositionScale(key,w,h,p.width,p.height);ctx.filter=`brightness(${$('bright').value}%) contrast(${$('contrast').value}%) saturate(${$('sat').value}%)`;ctx.translate(x+w/2,y+h/2);if($('mirror').checked)ctx.scale(-1,1);ctx.drawImage(p,-p.width*s/2,-p.height*s/2,p.width*s,p.height*s);ctx.restore()};
 // ISO: separate tracks cloned so stopping them never shuts the camera down.
 let iso=[],isoProgram=null,isoReport=[];function stopIso(o){if(o.r.state!=='inactive')o.r.stop()}function startIso(){iso=[];isoReport=[];$('isoFiles').replaceChildren();const picks=[...document.querySelectorAll('.isoPick:checked')].map(x=>x.value);if(picks.length>4){$('isoStatus').textContent='ISO omitido: selecciona como máximo cuatro fuentes';return}const isoLimit=Math.min(64,128/Math.max(1,picks.length))*1024**2;for(let key of picks){if(!streams[key]||(key.startsWith('wab-')&&!key.startsWith('wab-video-')&&!nodes[key]?.recordGate.gain.value)){isoReport.push({source:key,error:'Fuente no activa'});continue}let clone,releaseIso;try{if(nodes[key]&&key.startsWith('wab-'))({stream:clone,release:releaseIso}=wirelessIso(key));else clone=streams[key].clone();let mime=(!clone.getVideoTracks().length?['audio/webm;codecs=opus','audio/webm']:['video/webm;codecs=vp8,opus','video/webm']).find(x=>MediaRecorder.isTypeSupported(x));if(!mime)throw Error('Codificador ISO no disponible');let r=new MediaRecorder(clone,{mimeType:mime,videoBitsPerSecond:1000000,audioBitsPerSecond:96000}),o={key,r,parts:[],size:0,offset:time()/1000,reason:'finalizado',name:recordName};r.ondataavailable=e=>{if(!e.data.size)return;if(o.size+e.data.size>isoLimit){o.reason='Límite ISO de memoria: último bloque descartado';stopIso(o);return}o.size+=e.data.size;o.parts.push(e.data)};r.onerror=e=>{o.reason=e.error?.message||'Error ISO';stopIso(o)};r.onstop=()=>{releaseIso?.();clone.getTracks().forEach(t=>t.stop());let blob=new Blob(o.parts,{type:mime.split(';')[0]});o.parts=[];isoReport.push({source:key,start_offset_seconds:o.offset,bytes:blob.size,status:o.reason});if(blob.size){let b=document.createElement('button');b.textContent='Descargar ISO '+key;b.onclick=()=>download(blob,o.name.replace(/\.[^.]+$/,'')+'-ISO-'+key+'.webm');$('isoFiles').append(b)}$('isoStatus').textContent=isoReport.map(x=>x.source+': '+(x.error||x.status)).join(' · ')};r.start(500);iso.push(o)}catch(e){releaseIso?.();if(clone)clone.getTracks().forEach(t=>t.stop());isoReport.push({source:key,error:e.message})}}$('isoStatus').textContent=iso.length+' fuentes ISO activas'+(isoReport.length?' · '+isoReport.map(x=>x.error).join(' · '):'')}
 $('wabStudio').addEventListener('wab-transport-closed',event=>{
@@ -352,8 +411,8 @@ $('v3PreflightRun').onclick=()=>{let a=[['Contexto seguro',isSecureContext],['C�
 const v3profileKeys=['ratio','quality','fps','bitrate','limit','disk'];$('v3SaveProfile').onclick=()=>{let p=Object.fromEntries(v3profileKeys.map(k=>[k,k==='disk'?$(k).checked:$(k).value]));$('v3ProfileOut').textContent=v3write('profile',p)?'Perfil guardado en este navegador.':'No se pudo guardar.'};$('v3LoadProfile').onclick=()=>{if(active()||busy||$('profile').disabled){$('v3ProfileOut').textContent='Finaliza la operación antes de cambiar el perfil.';return}let p=v3read('profile',null);if(!p){$('v3ProfileOut').textContent='No hay perfil guardado.';return}for(let k of v3profileKeys){if(k==='disk')$(k).checked=!!p[k];else if([...$(k).options].some(o=>o.value===p[k]))$(k).value=p[k]}resize();$('v3ProfileOut').textContent='Perfil recuperado. Las fuentes deben configurarse por separado.'};
 
 // Production Workspace: local IndexedDB keeps each project and its media together.
-const projectFields=['name','ratio','quality','fps','bitrate','limit','disk','recordMode','title','guides','bright','contrast','sat','mirror','tpText','tpSize','tpSpeed','tpMirror','keyOn','keyColor','keyTolerance','keySoft','micgain','sysgain','mixMaster','mixCompressor','mixMic','mixScreen','mixInputProcessing','proDucking','proDuckAmount','voiceOnly','voiceGateOn','voiceThreshold','vlNormalize','vlCeiling','takeScene','takeNumber'];
-const sceneFields=['title','bright','contrast','sat','mirror','guides','keyOn','keyColor','keyTolerance','keySoft'];
+const projectFields=['name','ratio','quality','fps','bitrate','limit','disk','recordMode','title','guides','bright','contrast','sat','mirror','tpText','tpSize','tpSpeed','tpMirror','keyOn','keyColor','keyTolerance','keySoft','micgain','sysgain','mixMaster','mixCompressor','mixMic','mixScreen','mixInputProcessing','proDucking','proDuckAmount','voiceOnly','voiceGateOn','voiceThreshold','vlNormalize','vlCeiling','takeScene','takeNumber',...compositionFields];
+const sceneFields=['title','bright','contrast','sat','mirror','guides','keyOn','keyColor','keyTolerance','keySoft',...compositionFields];
 const assetIds=['logo','keyBg','lutFile'];
 const channelKeys=['mic','screen','pro-music','pro-effect'];
 let projectDb, currentProject=null, projectScenes=[], pendingAudio={}, pendingChannelStates={};
@@ -400,7 +459,7 @@ function renderProjectScenes(){
         const take=()=>{
             if(busy&&!active())return;
             if(!Object.hasOwn(names,s.layout))return;
-            setScene(s.layout);applyProjectFields(s.fields,sceneFields);
+            setScene(s.layout);applyProjectFields({...compositionDefaults,...s.fields},sceneFields);window.captiaUpdateFrameEditor?.();
             $('sceneName').textContent=s.name;projectStatus('Escena activa: '+s.name);
         };
         const mutate=action=>()=>{if(active()||busy)return projectStatus('Finaliza la grabación antes de editar escenas.');action();renderProjectScenes();projectStatus('Escenas editadas. Pulsa Guardar cambios para conservarlas.')};
@@ -486,7 +545,7 @@ async function loadProject(){
         // Monitor monitoring is never enabled on load; avoid unexpected loudspeaker feedback.
         $('mixMonitor').checked=false;
         $('vlNormalize').checked=false;$('vlCeiling').value='-1';
-        applyProjectFields(p.settings||{},projectFields);
+        applyProjectFields({...compositionDefaults,...p.settings},projectFields);window.captiaUpdateFrameEditor?.();
         if(typeof routeLocalAudio==='function')routeLocalAudio();
         window.captiaPreferredDevices={};
         for(const [k,v] of Object.entries(p.devices||{})){
@@ -726,6 +785,96 @@ el('vlCalibrate').onclick=async()=>{
   finally{busy=false;el('vlCalibrate').disabled=false;}
 };
 refresh();
+})();
+</script>
+<script>
+(() => {
+    const dock=$('cc-live'), monitor=$('programMonitor'), overlay=$('frameOverlay');
+    const audioMenu=$('recorderAudioMenu'), audioAnchor=document.createComment('audio-console-home');
+    audioMenu.before(audioAnchor);
+    let dockOpen=false, expanded=false, drag=null, scrollPosition=0;
+    const resizeDock=()=>{
+        dock.style.setProperty('--dock-left',$('dockLeft').value+'%');
+        dock.style.setProperty('--dock-right',$('dockRight').value+'%');
+        dock.style.setProperty('--program-height',$('dockHeight').value+'vh');
+        updateOverlay();
+    };
+    for(const id of ['dockLeft','dockRight','dockHeight'])$(id).addEventListener('input',resizeDock);
+    $('dockReset').onclick=()=>{ $('dockLeft').value=23;$('dockRight').value=22;$('dockHeight').value=44;resizeDock(); };
+    function setDock(open){
+        if(dockOpen===open)return;
+        if(open)scrollPosition=window.scrollY;
+        dockOpen=open;
+        document.body.classList.toggle('captia-studio-open',open);
+        $('studioDock').setAttribute('aria-pressed',String(open));
+        $('studioDock').textContent=open?'Salir del modo estudio':'Modo estudio';
+        if(open)$('studioSettings').append(audioMenu);
+        else {audioAnchor.after(audioMenu);window.scrollTo(0,scrollPosition);}
+        requestAnimationFrame(updateOverlay);
+    }
+    $('studioDock').onclick=()=>setDock(!dockOpen);
+    $('programExpand').onclick=()=>{
+        expanded=!expanded;
+        dock.classList.toggle('program-expanded',expanded);
+        $('programExpand').textContent=expanded?'Restaurar paneles':'Ampliar monitor';
+        $('programExpand').setAttribute('aria-pressed',String(expanded));
+        requestAnimationFrame(updateOverlay);
+    };
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dockOpen&&!window.captiaQrCameraBusy?.())setDock(false);});
+    function visibleCanvas(){
+        const box=canvas.getBoundingClientRect(), scale=Math.min(box.width/canvas.width,box.height/canvas.height);
+        const width=canvas.width*scale,height=canvas.height*scale;
+        return {left:box.left+(box.width-width)/2,top:box.top+(box.height-height)/2,width,height};
+    }
+    function updateOverlay(){
+        const enabled=$('frameEdit').checked&&scene==='pip';
+        canvas.dataset.edit=String(enabled);
+        overlay.style.display=enabled?'block':'none';
+        $('frameTarget').disabled=scene!=='pip';
+        if(!enabled){drag=null;return;}
+        const r=compositionRect($('frameTarget').value), b=visibleCanvas(), m=monitor.getBoundingClientRect();
+        overlay.style.left=(b.left-m.left+r.x*b.width/100)+'px';
+        overlay.style.top=(b.top-m.top+r.y*b.height/100)+'px';
+        overlay.style.width=(r.w*b.width/100)+'px';overlay.style.height=(r.h*b.height/100)+'px';
+    }
+    window.captiaUpdateFrameEditor=updateOverlay;
+    function writeRect(key,r){
+        for(const [axis,v] of Object.entries(r))$(key+'Frame'+axis.toUpperCase()).value=String(Math.round(v*10)/10);
+        updateOverlay();
+    }
+    for(const key of ['screen','cam']){
+        for(const axis of ['X','Y','W','H']){
+            $(key+'Frame'+axis).addEventListener('input',updateOverlay);
+            $(key+'Frame'+axis).addEventListener('change',()=>writeRect(key,compositionRect(key)));
+        }
+    }
+    $('frameEdit').onchange=updateOverlay;$('frameTarget').onchange=updateOverlay;
+    $('frameReset').onclick=()=>{
+        for(const [id,value] of Object.entries(compositionDefaults))$(id).value=String(value);
+        updateOverlay();
+    };
+    canvas.addEventListener('pointerdown',e=>{
+        if(!$('frameEdit').checked||scene!=='pip'||e.button!==0)return;
+        const b=visibleCanvas();if(!b.width||!b.height)return;
+        const key=$('frameTarget').value,r=compositionRect(key);
+        const x=(e.clientX-b.left)*100/b.width,y=(e.clientY-b.top)*100/b.height;
+        const nearCorner=Math.abs(e.clientX-(b.left+(r.x+r.w)*b.width/100))<=16&&Math.abs(e.clientY-(b.top+(r.y+r.h)*b.height/100))<=16;
+        if(!nearCorner&&(x<r.x||x>r.x+r.w||y<r.y||y>r.y+r.h))return;
+        drag={key,r,x,y,resize:nearCorner,id:e.pointerId};
+        canvas.setPointerCapture(e.pointerId);e.preventDefault();
+    });
+    canvas.addEventListener('pointermove',e=>{
+        if(!drag||e.pointerId!==drag.id)return;
+        const b=visibleCanvas();if(!b.width||!b.height)return;
+        const dx=(e.clientX-b.left)*100/b.width-drag.x,dy=(e.clientY-b.top)*100/b.height-drag.y;
+        const {key,r,resize}=drag;
+        writeRect(key,resize?{...r,w:clampFrame(r.w+dx,10,100-r.x),h:clampFrame(r.h+dy,10,100-r.y)}:{...r,x:clampFrame(r.x+dx,0,100-r.w),y:clampFrame(r.y+dy,0,100-r.h)});
+    });
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,()=>{drag=null;});
+    $('ratio').addEventListener('change',updateOverlay);$('quality').addEventListener('change',updateOverlay);
+    if(typeof ResizeObserver==='function')new ResizeObserver(updateOverlay).observe(monitor);
+    window.addEventListener('resize',updateOverlay);
+    resizeDock();
 })();
 </script>
 </body></html>
