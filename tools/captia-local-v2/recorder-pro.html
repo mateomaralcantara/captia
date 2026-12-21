@@ -153,7 +153,7 @@ body > header > a[href="/#harness"] { display:none !important; }
 <input id="proMasterDb" type="range" min="-60" max="3.5" step=".5" value="0">
 <label for="proMasterMeter">Pico antes de protección (dBFS)</label><meter id="proMasterMeter" min="-60" max="0" low="-30" high="-6" optimum="-18" value="-60"></meter>
 <p id="proMasterStatus" role="status" class="muted">Sin señal</p>
-<button id="proMasterReset" type="button">Restablecer a 0 dB</button>
+<button id="proMasterReset" type="button">Restablecer a 0 dB</button><details id="proSpectrum"><summary>Espectro antes de protección</summary><label>0–60 Hz <meter data-band="0" min="-90" max="0" value="-90"></meter></label><label>60–120 Hz <meter data-band="1" min="-90" max="0" value="-90"></meter></label><label>120–250 Hz <meter data-band="2" min="-90" max="0" value="-90"></meter></label><label>250–500 Hz <meter data-band="3" min="-90" max="0" value="-90"></meter></label><label>500–1000 Hz <meter data-band="4" min="-90" max="0" value="-90"></meter></label><label>1000–2000 Hz <meter data-band="5" min="-90" max="0" value="-90"></meter></label><label>2000–4000 Hz <meter data-band="6" min="-90" max="0" value="-90"></meter></label><label>4000–8000 Hz <meter data-band="7" min="-90" max="0" value="-90"></meter></label><label>8000–12000 Hz <meter data-band="8" min="-90" max="0" value="-90"></meter></label></details>
 </article>
 </div>
 <details class="recorder-fold" id="voiceShield"><summary>Voice Shield · aislamiento de entrada</summary><div class="recorder-fold-body"><label><input type="checkbox" id="voiceOnly"> Solo una entrada de voz en el programa (excluye otras fuentes, música y efectos)</label><label>Entrada objetivo<select id="voiceTarget"><option value="mic">Micrófono principal</option></select></label><label><input id="voiceGateOn" type="checkbox"> Puerta de ruido por nivel en entrada objetivo</label><label>Umbral <output id="voiceThresholdValue">-45 dBFS</output><input id="voiceThreshold" type="range" min="-65" max="-15" value="-45" step="1"></label><button type="button" id="vlCalibrate">Calibrar ruido ambiente (3 s)</button><p id="vlCalibration" class="muted" role="status"></p><p id="voiceStatus" class="muted" role="status">Desactivado.</p><p class="muted">La puerta reduce señales por debajo del umbral; no reconoce tu identidad vocal ni elimina voces superpuestas. Solo afecta al programa, no al monitor ni pistas ISO. El micrófono local solicita reducción de ruido al navegador.</p></div></details><details class="recorder-fold" id="voiceLab"><summary>Voice Lab · limpieza y extracción vocal</summary><div class="recorder-fold-body">
@@ -161,7 +161,7 @@ body > header > a[href="/#harness"] { display:none !important; }
 <label>Modo<select id="vlMode"><option value="clean">Limpieza de voz (filtro y compresión)</option><option value="target">Extraer mi voz (modelo local experimental)</option></select></label>
 <label>Audio de producción (1–60 s)<input type="file" id="vlMix" accept="audio/*,video/webm,video/mp4"></label>
 <div id="vlReference" hidden><label>Referencia de solo tu voz (3–30 s)<input type="file" id="vlRef" accept="audio/*"></label><p class="muted">Usa una muestra limpia, sin otras voces. El modelo puede cometer errores; no es autenticación biométrica.</p></div>
-<p id="vlEngine" class="muted" role="status"></p><button id="vlRun" type="button">Procesar audio</button>
+<details id="vlMastering"><summary>Masterización de fragmentos</summary><label><input type="checkbox" id="vlNormalize"> Normalizar picos después de la limpieza (máximo +12 dB)</label><label>Techo de pico <select id="vlCeiling"><option value="-1">-1 dBFS</option><option value="-3">-3 dBFS</option><option value="-6">-6 dBFS</option></select></label><p class="muted">Normalización de pico de muestra, no LUFS ni true peak. No altera el archivo original. Solo modo limpieza.</p></details><p id="vlEngine" class="muted" role="status"></p><button id="vlRun" type="button">Procesar audio</button>
 <p id="vlStatus" class="muted" role="status">Selecciona un fragmento.</p>
 <div id="vlResult" hidden><label>Original<audio id="vlBefore" controls preload="metadata" style="width:100%"></audio></label><label>Resultado<audio id="vlAfter" controls preload="metadata" style="width:100%"></audio></label><a id="vlSave" download="captia-voz.wav">Descargar WAV</a></div>
 </div></details><details class="recorder-fold"><summary>Música y efectos locales</summary><div class="recorder-fold-body"><p class="muted">Los archivos no se suben a la nube. La reproducción requiere pulsar Reproducir. Usa auriculares si activas monitorización.</p><div id="proAudioPlayers" class="pro-files"></div>
@@ -352,7 +352,7 @@ $('v3PreflightRun').onclick=()=>{let a=[['Contexto seguro',isSecureContext],['C�
 const v3profileKeys=['ratio','quality','fps','bitrate','limit','disk'];$('v3SaveProfile').onclick=()=>{let p=Object.fromEntries(v3profileKeys.map(k=>[k,k==='disk'?$(k).checked:$(k).value]));$('v3ProfileOut').textContent=v3write('profile',p)?'Perfil guardado en este navegador.':'No se pudo guardar.'};$('v3LoadProfile').onclick=()=>{if(active()||busy||$('profile').disabled){$('v3ProfileOut').textContent='Finaliza la operación antes de cambiar el perfil.';return}let p=v3read('profile',null);if(!p){$('v3ProfileOut').textContent='No hay perfil guardado.';return}for(let k of v3profileKeys){if(k==='disk')$(k).checked=!!p[k];else if([...$(k).options].some(o=>o.value===p[k]))$(k).value=p[k]}resize();$('v3ProfileOut').textContent='Perfil recuperado. Las fuentes deben configurarse por separado.'};
 
 // Production Workspace: local IndexedDB keeps each project and its media together.
-const projectFields=['name','ratio','quality','fps','bitrate','limit','disk','recordMode','title','guides','bright','contrast','sat','mirror','tpText','tpSize','tpSpeed','tpMirror','keyOn','keyColor','keyTolerance','keySoft','micgain','sysgain','mixMaster','mixCompressor','mixMic','mixScreen','mixInputProcessing','proDucking','proDuckAmount','voiceOnly','voiceGateOn','voiceThreshold','takeScene','takeNumber'];
+const projectFields=['name','ratio','quality','fps','bitrate','limit','disk','recordMode','title','guides','bright','contrast','sat','mirror','tpText','tpSize','tpSpeed','tpMirror','keyOn','keyColor','keyTolerance','keySoft','micgain','sysgain','mixMaster','mixCompressor','mixMic','mixScreen','mixInputProcessing','proDucking','proDuckAmount','voiceOnly','voiceGateOn','voiceThreshold','vlNormalize','vlCeiling','takeScene','takeNumber'];
 const sceneFields=['title','bright','contrast','sat','mirror','guides','keyOn','keyColor','keyTolerance','keySoft'];
 const assetIds=['logo','keyBg','lutFile'];
 const channelKeys=['mic','screen','pro-music','pro-effect'];
@@ -422,19 +422,13 @@ function projectCaptureChannels(){
     if(typeof proChannels==='undefined')return result;
     for(const key of channelKeys){
         const p=proChannels.get(key);if(!p)continue;
-        const fields=['fader','pan','hp','cutoff','eqOn','compOn','threshold','ratio','attack','release'];
-        result[key]={controls:Object.fromEntries(fields.map(k=>[k,p.ui[k].type==='checkbox'?p.ui[k].checked:p.ui[k].value])),eq:p.eqInputs.map(x=>x.value),mute:p.mute,solo:p.solo};
+        result[key]={...proCaptureProfile(p),mute:p.mute,solo:p.solo};
     }
     return result;
 }
 window.captiaApplyProjectChannel=(key,p)=>{
     const s=pendingChannelStates[key];if(!s)return;
-    for(const [k,v] of Object.entries(s.controls||{})){
-        const el=p.ui[k];if(!el)continue;
-        if(el.type==='checkbox')el.checked=Boolean(v);else el.value=String(v);
-        el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
-    }
-    s.eq?.forEach((v,i)=>{if(p.eqInputs[i]){p.eqInputs[i].value=v;p.eqInputs[i].dispatchEvent(new Event('input'))}});
+    proApplyProfile(p,s);
     p.mute=Boolean(s.mute);p.solo=Boolean(s.solo);
 };
 function projectAudioFiles(){
@@ -491,6 +485,7 @@ async function loadProject(){
         pendingChannelStates=p.channels||{};
         // Monitor monitoring is never enabled on load; avoid unexpected loudspeaker feedback.
         $('mixMonitor').checked=false;
+        $('vlNormalize').checked=false;$('vlCeiling').value='-1';
         applyProjectFields(p.settings||{},projectFields);
         if(typeof routeLocalAudio==='function')routeLocalAudio();
         window.captiaPreferredDevices={};
@@ -655,6 +650,15 @@ async function render(audio,rate,clean) {
   source.start();
   return await ctx.startRendering();
 }
+function vlPeakStats(buffer,normalize,ceiling){
+  const samples=buffer.getChannelData(0);let peak=0,sum=0;
+  for(const x of samples){peak=Math.max(peak,Math.abs(x));sum+=x*x;}
+  const target=Math.pow(10,ceiling/20);
+  const gain=normalize&&peak>.001?Math.min(Math.pow(10,12/20),target/peak):1;
+  if(gain!==1)for(let i=0;i<samples.length;i++)samples[i]*=gain;
+  const db=x=>20*Math.log10(Math.max(x,1e-8));
+  return 'Pico '+db(peak*gain).toFixed(1)+' dBFS · RMS '+db(Math.sqrt(sum/samples.length)*gain).toFixed(1)+' dBFS · ajuste '+db(gain).toFixed(1)+' dB.';
+}
 function wav(audio) {
   const samples=audio.getChannelData(0), buffer=new ArrayBuffer(44+samples.length*2), v=new DataView(buffer);
   const word=(i,s)=>{for(let j=0;j<s.length;j++)v.setUint8(i+j,s.charCodeAt(j));};
@@ -672,7 +676,7 @@ for(const id of ['vlBefore','vlAfter'])el(id).onplay=()=>el(id==='vlBefore'?'vlA
 run.onclick=async()=>{
   if(working || busy || active()) {status.textContent='Finaliza la grabación u operación actual.';return;}
   const target=mode.value==='target';if(target&&!config)return;
-  working=true;busy=true;enable();mode.disabled=true;el('vlMix').disabled=true;el('vlRef').disabled=true;
+  working=true;busy=true;enable();mode.disabled=true;el('vlMix').disabled=true;el('vlRef').disabled=true;el('vlNormalize').disabled=true;el('vlCeiling').disabled=true;
   clearResult();status.textContent='Procesando audio…';
   try {
     const audio=await decode(el('vlMix').files[0],1,60);
@@ -686,12 +690,15 @@ run.onclick=async()=>{
       if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'Extracción fallida.');
       if(!response.headers.get('Content-Type')?.startsWith('audio/wav'))throw Error('El servidor no devolvió un WAV.');
       result=await response.blob();detail=' Motor: '+response.headers.get('X-Captia-Voice-Elapsed-Ms')+' ms. Comprueba el aislamiento escuchando.';
-    }else result=wav(await render(audio,rate,true));
+    }else {
+      const cleaned=await render(audio,rate,true);
+      detail=' '+vlPeakStats(cleaned,el('vlNormalize').checked,Number(el('vlCeiling').value));result=wav(cleaned);
+    }
     urls=[URL.createObjectURL(before),URL.createObjectURL(result)];
     el('vlBefore').src=urls[0];el('vlAfter').src=urls[1];el('vlSave').href=urls[1];el('vlResult').hidden=false;
     status.textContent='Resultado listo. Original conservado.'+detail;
   }catch(e){status.textContent=e.message;clearResult();}
-  finally{working=false;busy=false;mode.disabled=false;el('vlMix').disabled=false;el('vlRef').disabled=false;enable();}
+  finally{working=false;busy=false;mode.disabled=false;el('vlMix').disabled=false;el('vlRef').disabled=false;el('vlNormalize').disabled=false;el('vlCeiling').disabled=false;enable();}
 };
 
 el('vlCalibrate').onclick=async()=>{
