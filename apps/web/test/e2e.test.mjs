@@ -303,6 +303,42 @@ test("producción conserva las interfaces originales sin exigir organización pa
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");
+      // Two independent workspaces; named scenes preserve their own visual state.
+      await page.locator("#projectName").fill("Hablando de IA");
+      await page.locator("#projectCreate").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      const projectA = await page.locator("#projectSelect").inputValue();
+      await page.locator("#recorderIdentity > summary").click();
+      await page.locator("#title").fill("Intro IA");
+      await page.locator("#productionWorkspace summary").filter({hasText:"Diseñador de escenas"}).click();
+      await page.locator("#projectSceneTitle").fill("Introducción IA");
+      await page.locator("#projectSceneAdd").click();
+      await page.locator("#projectSave").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      await page.locator("#projectName").fill("LibroSeller");
+      await page.locator("#title").fill("Editorial");
+      await page.locator("#projectCreate").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      const projectB = await page.locator("#projectSelect").inputValue();
+      assert.notEqual(projectA,projectB);
+      await page.locator("#projectSceneList").getByRole("button",{name:"Quitar",exact:true}).click();
+      await page.locator("#projectSave").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      await page.locator("#projectSelect").selectOption(projectA);
+      await page.locator("#projectLoad").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
+      assert.equal(await page.locator("#title").inputValue(),"Intro IA");
+      await page.locator("#projectSceneBar").getByRole("button",{name:"Introducción IA"}).click();
+      assert.equal(await page.locator("#sceneName").textContent(),"Introducción IA");
+      await page.locator("#projectSelect").selectOption(projectB);
+      await page.locator("#projectLoad").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
+      assert.equal(await page.locator("#title").inputValue(),"Editorial");
+      assert.equal(await page.locator("#projectSceneBar button").count(),0);
+      await page.locator("#projectSelect").selectOption(projectA);
+      await page.locator("#projectLoad").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
+      await page.locator("#recorderIdentity > summary").click();
       // Categories begin folded. Core recording controls remain immediately accessible.
       assert.equal(await page.locator("#canvas").isVisible(), true);
       assert.equal(await page.locator("#start").isVisible(), true);
@@ -430,6 +466,24 @@ test("producción conserva las interfaces originales sin exigir organización pa
         return f[20] > -65 && f[39] > -65;
       });
       const both = await levels();
+      // Voice Shield really removes non-target sources from programme and gates the target by RMS.
+      await page.locator("#voiceShield > summary").click();
+      await page.locator("#voiceTarget").selectOption("local-test-tone-a");
+      await page.locator("#voiceOnly").check();
+      await page.waitForFunction(()=>proChannels.get("test-tone-b").program.gain.value<.01);
+      await page.waitForTimeout(250);
+      const voiceOnly = await levels();
+      assert.ok(voiceOnly[0]>both[0]-8 && voiceOnly[1]<both[1]-15);
+      await page.locator("#voiceThreshold").fill("-15");
+      await page.locator("#voiceGateOn").check();
+      await page.waitForFunction(()=>proChannels.get("local-test-tone-a").noiseGate.gain.value<.01);
+      await page.locator("#voiceThreshold").fill("-55");
+      await page.waitForFunction(()=>proChannels.get("local-test-tone-a").noiseGate.gain.value>.9);
+      await page.locator("#voiceGateOn").uncheck();
+      await page.locator("#voiceOnly").uncheck();
+      await page.locator("#voiceTarget").selectOption("mic");
+      await page.locator("#voiceShield > summary").click();
+      await page.waitForFunction(()=>proChannels.get("test-tone-b").program.gain.value>.9);
       await toneA.locator('[data-pro="solo"]').click();
       await page.waitForFunction(() => proChannels.get("test-tone-b").program.gain.value < .01);
       await page.waitForTimeout(250);
@@ -501,6 +555,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.locator("#recorderProfile > summary").click();
       await page.locator("#start").click();
       await page.waitForFunction(() => typeof rec !== "undefined" && rec?.state === "recording");
+      await page.locator("#projectSceneBar").getByRole("button",{name:"Introducción IA"}).click();
       await page.waitForTimeout(1100);
       await page.locator("#stop").click();
       await page.waitForFunction(() => typeof recorded !== "undefined" && recorded?.size > 0);
