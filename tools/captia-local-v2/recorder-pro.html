@@ -156,7 +156,15 @@ body > header > a[href="/#harness"] { display:none !important; }
 <button id="proMasterReset" type="button">Restablecer a 0 dB</button>
 </article>
 </div>
-<details class="recorder-fold" id="voiceShield"><summary>Voice Shield · aislamiento de entrada</summary><div class="recorder-fold-body"><label><input type="checkbox" id="voiceOnly"> Solo una entrada de voz en el programa (excluye otras fuentes, música y efectos)</label><label>Entrada objetivo<select id="voiceTarget"><option value="mic">Micrófono principal</option></select></label><label><input id="voiceGateOn" type="checkbox"> Puerta de ruido por nivel en entrada objetivo</label><label>Umbral <output id="voiceThresholdValue">-45 dBFS</output><input id="voiceThreshold" type="range" min="-65" max="-15" value="-45" step="1"></label><p id="voiceStatus" class="muted" role="status">Desactivado.</p><p class="muted">La puerta reduce señales por debajo del umbral; no reconoce tu identidad vocal ni elimina voces superpuestas. Solo afecta al programa, no al monitor ni pistas ISO. El micrófono local solicita reducción de ruido al navegador.</p></div></details><details class="recorder-fold"><summary>Música y efectos locales</summary><div class="recorder-fold-body"><p class="muted">Los archivos no se suben a la nube. La reproducción requiere pulsar Reproducir. Usa auriculares si activas monitorización.</p><div id="proAudioPlayers" class="pro-files"></div>
+<details class="recorder-fold" id="voiceShield"><summary>Voice Shield · aislamiento de entrada</summary><div class="recorder-fold-body"><label><input type="checkbox" id="voiceOnly"> Solo una entrada de voz en el programa (excluye otras fuentes, música y efectos)</label><label>Entrada objetivo<select id="voiceTarget"><option value="mic">Micrófono principal</option></select></label><label><input id="voiceGateOn" type="checkbox"> Puerta de ruido por nivel en entrada objetivo</label><label>Umbral <output id="voiceThresholdValue">-45 dBFS</output><input id="voiceThreshold" type="range" min="-65" max="-15" value="-45" step="1"></label><button type="button" id="vlCalibrate">Calibrar ruido ambiente (3 s)</button><p id="vlCalibration" class="muted" role="status"></p><p id="voiceStatus" class="muted" role="status">Desactivado.</p><p class="muted">La puerta reduce señales por debajo del umbral; no reconoce tu identidad vocal ni elimina voces superpuestas. Solo afecta al programa, no al monitor ni pistas ISO. El micrófono local solicita reducción de ruido al navegador.</p></div></details><details class="recorder-fold" id="voiceLab"><summary>Voice Lab · limpieza y extracción vocal</summary><div class="recorder-fold-body">
+<p class="muted">Procesamiento posterior de fragmentos de audio. El original no se modifica.</p>
+<label>Modo<select id="vlMode"><option value="clean">Limpieza de voz (filtro y compresión)</option><option value="target">Extraer mi voz (modelo local experimental)</option></select></label>
+<label>Audio de producción (1–60 s)<input type="file" id="vlMix" accept="audio/*,video/webm,video/mp4"></label>
+<div id="vlReference" hidden><label>Referencia de solo tu voz (3–30 s)<input type="file" id="vlRef" accept="audio/*"></label><p class="muted">Usa una muestra limpia, sin otras voces. El modelo puede cometer errores; no es autenticación biométrica.</p></div>
+<p id="vlEngine" class="muted" role="status"></p><button id="vlRun" type="button">Procesar audio</button>
+<p id="vlStatus" class="muted" role="status">Selecciona un fragmento.</p>
+<div id="vlResult" hidden><label>Original<audio id="vlBefore" controls preload="metadata" style="width:100%"></audio></label><label>Resultado<audio id="vlAfter" controls preload="metadata" style="width:100%"></audio></label><a id="vlSave" download="captia-voz.wav">Descargar WAV</a></div>
+</div></details><details class="recorder-fold"><summary>Música y efectos locales</summary><div class="recorder-fold-body"><p class="muted">Los archivos no se suben a la nube. La reproducción requiere pulsar Reproducir. Usa auriculares si activas monitorización.</p><div id="proAudioPlayers" class="pro-files"></div>
 <label><input id="proDucking" type="checkbox"> Atenuar música al detectar voz activa (automático, aproximado)</label>
 <label for="proDuckAmount">Atenuación <output id="proDuckValue">-12 dB</output></label><input id="proDuckAmount" type="range" min="-24" max="-3" step="1" value="-12">
 <p id="proPlayerStatus" role="status" class="muted"></p></div></details>
@@ -598,5 +606,119 @@ if (typeof crypto.randomUUID === 'function') {
 <script src="/wab-assets/cinema-wab.js" onerror="wabLoadError('cinema-wab.js')"></script>
 <script>
 if(!document.getElementById('wabRetry').onclick)wabLoadError('cinema-wab.js');
+</script>
+<script>
+(() => {
+const el = id => document.getElementById(id);
+const local = ['127.0.0.1','localhost'].includes(location.hostname);
+let config = false, working = false, urls = [];
+const mode = el('vlMode'), run = el('vlRun'), status = el('vlStatus');
+function clearResult() {
+  for (const id of ['vlBefore','vlAfter']) { const a=el(id);a.pause();a.removeAttribute('src');a.load(); }
+  urls.forEach(u=>URL.revokeObjectURL(u));urls=[];el('vlResult').hidden=true;
+  el('vlSave').removeAttribute('href');
+}
+function enable() {run.disabled=working || (mode.value==='target' && !config);}
+async function refresh() {
+  el('vlReference').hidden=mode.value!=='target';
+  config=false;enable();
+  if(mode.value!=='target'){el('vlEngine').textContent='Filtro de graves, control de agudos y compresión. No distingue hablantes.';return;}
+  if(!local){el('vlEngine').textContent='El modelo solo funciona en Cinema Recorder local: http://127.0.0.1:8766/recorder-pro';return;}
+  try {
+    const response=await fetch('/api/voice-lab/status',{cache:'no-store'});
+    if(!response.ok)throw Error('No disponible');
+    const result=await response.json();if(mode.value!=='target')return;
+    config=result.configured===true;el('vlEngine').textContent=result.message;
+  } catch {el('vlEngine').textContent='Motor local no disponible. Comprueba el servidor CAPTIA.';}
+  enable();
+}
+async function decode(file,min,max) {
+  if(!file || file.size>25*1024*1024)throw Error('Selecciona un archivo de hasta 25 MB.');
+  const C=window.AudioContext||window.webkitAudioContext;
+  if(!C)throw Error('Audio Web no disponible.');
+  const ctx=new C();
+  try {
+    const audio=await ctx.decodeAudioData(await file.arrayBuffer());
+    if(audio.duration<min || audio.duration>max)throw Error('Duración requerida: '+min+'–'+max+' segundos.');
+    return audio;
+  } finally {await ctx.close();}
+}
+async function render(audio,rate,clean) {
+  const ctx=new OfflineAudioContext(1,Math.round(audio.duration*rate),rate);
+  const source=ctx.createBufferSource();source.buffer=audio;
+  if(clean){
+    const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=85;hp.Q.value=.707;
+    const hz=ctx.createBiquadFilter();hz.type='peaking';hz.frequency.value=6600;hz.Q.value=1.1;hz.gain.value=-3;
+    const comp=ctx.createDynamicsCompressor();comp.threshold.value=-22;comp.knee.value=18;comp.ratio.value=3;comp.attack.value=.008;comp.release.value=.18;
+    source.connect(hp).connect(hz).connect(comp).connect(ctx.destination);
+  }else source.connect(ctx.destination);
+  source.start();
+  return await ctx.startRendering();
+}
+function wav(audio) {
+  const samples=audio.getChannelData(0), buffer=new ArrayBuffer(44+samples.length*2), v=new DataView(buffer);
+  const word=(i,s)=>{for(let j=0;j<s.length;j++)v.setUint8(i+j,s.charCodeAt(j));};
+  word(0,'RIFF');v.setUint32(4,buffer.byteLength-8,true);word(8,'WAVE');word(12,'fmt ');
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,audio.sampleRate,true);v.setUint32(28,audio.sampleRate*2,true);
+  v.setUint16(32,2,true);v.setUint16(34,16,true);word(36,'data');v.setUint32(40,samples.length*2,true);
+  for(let i=0;i<samples.length;i++){const x=Math.max(-1,Math.min(1,samples[i]));v.setInt16(44+i*2,x*(x<0?32768:32767),true);}
+  return new Blob([buffer],{type:'audio/wav'});
+}
+mode.onchange=()=>{clearResult();refresh();};
+el('voiceLab').addEventListener('toggle',()=>{if(el('voiceLab').open)refresh();});
+for(const id of ['vlMix','vlRef'])el(id).onchange=()=>clearResult();
+for(const id of ['vlBefore','vlAfter'])el(id).onplay=()=>el(id==='vlBefore'?'vlAfter':'vlBefore').pause();
+run.onclick=async()=>{
+  if(working || busy || active()) {status.textContent='Finaliza la grabación u operación actual.';return;}
+  const target=mode.value==='target';if(target&&!config)return;
+  working=true;busy=true;enable();mode.disabled=true;el('vlMix').disabled=true;el('vlRef').disabled=true;
+  clearResult();status.textContent='Procesando audio…';
+  try {
+    const audio=await decode(el('vlMix').files[0],1,60);
+    const rate=target?16000:48000, before=wav(await render(audio,rate,false));
+    let result, detail='';
+    if(target){
+      const reference=wav(await render(await decode(el('vlRef').files[0],3,30),rate,false));
+      if(!token)throw Error('Servidor local sin sesión; recarga Cinema Recorder.');
+      status.textContent='Extracción de voz en CPU. Puede tardar hasta 3 minutos…';
+      const response=await fetch('/api/voice-lab/extract',{method:'POST',headers:{'X-Captia-Token':token,'X-Captia-Voice-Reference-Bytes':String(reference.size),'Content-Type':'application/octet-stream'},body:new Blob([reference,before])});
+      if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'Extracción fallida.');
+      if(!response.headers.get('Content-Type')?.startsWith('audio/wav'))throw Error('El servidor no devolvió un WAV.');
+      result=await response.blob();detail=' Motor: '+response.headers.get('X-Captia-Voice-Elapsed-Ms')+' ms. Comprueba el aislamiento escuchando.';
+    }else result=wav(await render(audio,rate,true));
+    urls=[URL.createObjectURL(before),URL.createObjectURL(result)];
+    el('vlBefore').src=urls[0];el('vlAfter').src=urls[1];el('vlSave').href=urls[1];el('vlResult').hidden=false;
+    status.textContent='Resultado listo. Original conservado.'+detail;
+  }catch(e){status.textContent=e.message;clearResult();}
+  finally{working=false;busy=false;mode.disabled=false;el('vlMix').disabled=false;el('vlRef').disabled=false;enable();}
+};
+
+el('vlCalibrate').onclick=async()=>{
+  if(busy||active())return;
+  const key=el('voiceTarget').value, channel=typeof proChannels!=='undefined' && proChannels.get(key);
+  const note=el('vlCalibration');
+  if(!channel||!audio||audio.state!=='running'){note.textContent='Activa primero el micrófono objetivo.';return;}
+  busy=true;el('vlCalibrate').disabled=true;note.textContent='Guarda silencio durante 3 segundos…';
+  try{
+    const levels=[];
+    for(let i=0;i<30;i++){
+      await new Promise(resolve=>setTimeout(resolve,100));
+      if(proChannels.get(key)!==channel||el('voiceTarget').value!==key||audio.state!=='running')throw Error('La entrada cambió durante la calibración.');
+      const node=channel.node;node.analyser.getFloatTimeDomainData(node.buf);
+      const rms=Math.sqrt(node.buf.reduce((sum,x)=>sum+x*x,0)/node.buf.length);
+      levels.push(20*Math.log10(Math.max(rms,1e-8)));
+    }
+    levels.sort((a,b)=>a-b);const floor=levels[26];
+    if(floor>-23)throw Error('Ruido demasiado alto. Reduce el ruido o acerca el micrófono y repite.');
+    const threshold=Math.max(-65,Math.min(-15,Math.ceil(floor+8)));
+    el('voiceThreshold').value=String(threshold);el('voiceThreshold').dispatchEvent(new Event('input',{bubbles:true}));el('voiceThreshold').dispatchEvent(new Event('change',{bubbles:true}));
+    el('voiceGateOn').checked=true;el('voiceGateOn').dispatchEvent(new Event('input',{bubbles:true}));el('voiceGateOn').dispatchEvent(new Event('change',{bubbles:true}));
+    note.textContent='Ruido medido: '+floor.toFixed(1)+' dBFS. Puerta: '+threshold+' dBFS. Habla y comprueba que no recorta sílabas.';
+  }catch(e){note.textContent=e.message;}
+  finally{busy=false;el('vlCalibrate').disabled=false;}
+};
+refresh();
+})();
 </script>
 </body></html>

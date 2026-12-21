@@ -484,6 +484,27 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.locator("#voiceTarget").selectOption("mic");
       await page.locator("#voiceShield > summary").click();
       await page.waitForFunction(()=>proChannels.get("test-tone-b").program.gain.value>.9);
+      // Real browser DSP: a two-second 40 Hz tone must be attenuated by Voice Lab's high-pass.
+      const lowTone=Buffer.alloc(44+48000*2*2);
+      lowTone.write("RIFF",0);lowTone.writeUInt32LE(lowTone.length-8,4);lowTone.write("WAVEfmt ",8);
+      lowTone.writeUInt32LE(16,16);lowTone.writeUInt16LE(1,20);lowTone.writeUInt16LE(1,22);
+      lowTone.writeUInt32LE(48000,24);lowTone.writeUInt32LE(96000,28);lowTone.writeUInt16LE(2,32);lowTone.writeUInt16LE(16,34);
+      lowTone.write("data",36);lowTone.writeUInt32LE(lowTone.length-44,40);
+      for(let i=0;i<96000;i++) lowTone.writeInt16LE(Math.round(10000*Math.sin(2*Math.PI*40*i/48000)),44+i*2);
+      await page.locator("#voiceLab > summary").click();
+      await page.locator("#vlMix").setInputFiles({name:"tone.wav",mimeType:"audio/wav",buffer:lowTone});
+      await page.locator("#vlRun").click();
+      await page.locator("#vlResult").waitFor({state:"visible"});
+      const downloadPromise=page.waitForEvent("download");
+      await page.locator("#vlSave").click();
+      const saved=await readFile(await (await downloadPromise).path());
+      assert.equal(saved.toString("ascii",0,4),"RIFF");
+      assert.equal(saved.readUInt32LE(24),48000);
+      assert.equal(saved.length,lowTone.length);
+      let originalEnergy=0,cleanEnergy=0;
+      for(let i=48000;i<96000;i++){originalEnergy+=lowTone.readInt16LE(44+i*2)**2;cleanEnergy+=saved.readInt16LE(44+i*2)**2;}
+      assert.ok(cleanEnergy<originalEnergy*.2,"Voice Lab attenuates low-frequency energy");
+      await page.locator("#voiceLab > summary").click();
       await toneA.locator('[data-pro="solo"]').click();
       await page.waitForFunction(() => proChannels.get("test-tone-b").program.gain.value < .01);
       await page.waitForTimeout(250);

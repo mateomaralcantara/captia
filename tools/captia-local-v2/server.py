@@ -18,6 +18,7 @@ from clip_agent_contracts import STAGES as CLIP_AGENT_STAGES
 import captia_recorder as REC
 import captia_wab as WAB
 import captia_lab as LAB
+import captia_voice_lab as VOICE_LAB
 from captia_publisher import Publisher
 from captia_studio import Studio
 from captia_link import LinkCapture
@@ -359,6 +360,7 @@ class Handler(BaseHTTPRequestHandler):
         p=urlsplit(self.path).path
         if MONSEO.route(self,p,False,DATA,ROOT,PUBLISHER.state,lambda: STATE['media'],CB.ENGINE_LOCK): return
         try:
+            if p=='/api/voice-lab/status': return self.reply(200,VOICE_LAB.status(DATA))
             if p in ('/','/captia-prototipo.html'):
                 b=(ROOT/'captia-prototipo.html').read_bytes().replace(b'</header>',b'<a href="/monseo" style="color:#45e3cb;font-weight:700">MonSEO</a></header>',1).replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/api/clipper-pro/upload':
@@ -460,6 +462,8 @@ class Handler(BaseHTTPRequestHandler):
         p=urlsplit(self.path).path
         if MONSEO.route(self,p,True,DATA,ROOT,PUBLISHER.state,lambda: STATE['media'],CB.ENGINE_LOCK): return
         try:
+            if p=='/api/voice-lab/extract':
+                return VOICE_LAB.handle_extract(self,DATA)
             if p=='/api/wab/start':
                 result=WAB.start()
             elif p=='/api/recorder/import':
