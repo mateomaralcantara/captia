@@ -12,3 +12,6 @@ supabase/.branches
 supabase/.temp
 dist-test/
 apps/web/next-env.d.ts
+
+# Temporary local AV integration clusters
+/.testpg*/
