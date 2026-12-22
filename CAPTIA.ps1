@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('Start','Validate','Package','Check')][string]$Action = 'Check',
+param([ValidateSet('Start','Validate','Package','Check','Update')][string]$Action = 'Check',
       [string[]]$ConnectArguments, [switch]$EnableWab, [switch]$EnableOllama)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
@@ -21,8 +21,15 @@ try {
         $changes = git status --porcelain
         if ($LASTEXITCODE -or $changes) { throw 'Se requiere una rama limpia' }
     }
+    python scripts/test_update_runtime.py
+    if ($LASTEXITCODE) { throw 'Fallo la prueba de reversion' }
     python scripts/validate_captia6.py
     if ($LASTEXITCODE) { throw 'Validacion fallida' }
+    if ($Action -eq 'Update') {
+        python -B scripts/update_runtime.py
+        if ($LASTEXITCODE) { throw 'Actualizacion fallida. Revisar el estado del supervisor.' }
+        return
+    }
     if ($Action -eq 'Package') {
         $dest = Join-Path $env:LOCALAPPDATA 'CAPTIA\Candidates'
         New-Item -Type Directory -Force -Path $dest | Out-Null

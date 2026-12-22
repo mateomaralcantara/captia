@@ -18,7 +18,7 @@ def main():
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         base = f'http://127.0.0.1:{port}'
-        env = dict(os.environ, CAPTIA_DATA=tmp, CAPTIA_PORT=str(port),
+        env = dict(os.environ, CAPTIA_CLIPPER_HOME=str(Path(tmp)/'clipper'), CAPTIA_DATA=tmp, CAPTIA_PORT=str(port),
                    STUDIO_TEST_URL=base, PYTHONUTF8='1')
         with subprocess.Popen([sys.executable, 'server.py'], cwd=LOCAL, env=env,
                               stdout=subprocess.DEVNULL) as server:
