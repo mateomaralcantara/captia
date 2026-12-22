@@ -26,14 +26,15 @@ class Cancelled(Exception):
     pass
 
 
-def cloud_client(origin, secret):
+def cloud_client(origin, secret, *, verify_only=False):
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or url.username or url.password or url.path not in ("", "/") or url.query or url.fragment:
         raise ValueError("Se requiere el origen HTTPS de CAPTIA API")
     opener = build_opener(NoRedirect())
 
     def poll(body):
-        request = Request(origin.rstrip("/") + "/v1/connect/poll", json.dumps(body).encode(),
+        path = "/v1/connect/identity" if verify_only else "/v1/connect/poll"
+        request = Request(origin.rstrip("/") + path, None if verify_only else json.dumps(body).encode(),
                           {"Authorization": "Bearer " + secret, "Content-Type": "application/json"})
         with opener.open(request, timeout=10) as response:
             return json.loads(response.read(100000))
@@ -188,6 +189,21 @@ def lock_device(device_hash):
     atexit.register(kernel.CloseHandle, handle)
 
 
+def lock_library(library):
+    if os.name != "nt":
+        return
+    import msvcrt
+
+    lock = (library / ".captia-connect.lock").open("a+b")
+    try:
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        lock.close()
+        raise SystemExit("No se pudo reservar la biblioteca para una sola instancia CONNECT") from None
+    atexit.register(lock.close)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", default="https://captia-8uc5.vercel.app")
@@ -195,6 +211,7 @@ def main():
     parser.add_argument("--link-local", type=Path, help="Carpeta de datos existente que sirve CAPTIA LOCAL")
     parser.add_argument("--local-port", type=int, default=8766, help="Puerto de CAPTIA LOCAL en 127.0.0.1")
     parser.add_argument("--infer", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--verify-device", metavar="NAME", help="Verifica identidad sin reclamar trabajos")
     args = parser.parse_args()
     if args.infer:
         print(json.dumps(infer("creator", args.infer.read_text(encoding="utf-8"), "")))
@@ -205,14 +222,26 @@ def main():
     if not 1 <= args.local_port <= 65535:
         parser.error("Puerto local inválido")
     device_hash = hashlib.sha256(secret.encode()).hexdigest()
-    lock_device(device_hash)
     workspace = args.workspace.resolve() / device_hash[:24]
+    production = ProductionWorkspace(workspace, args.link_local.resolve() if args.link_local else None,
+                                     args.local_port, device_hash)
+    if args.verify_device:
+        try:
+            identity = cloud_client(args.api, secret, verify_only=True)(None)
+            if identity.get("name") != args.verify_device or not args.link_local:
+                raise ValueError("Identidad distinta")
+            production.verify_binding()
+        except (OSError, RuntimeError, ValueError, AttributeError):
+            raise SystemExit("No se pudo verificar la identidad Cloud y el vínculo local") from None
+        print("Identidad Cloud y vínculo local verificados.", flush=True)
+        return
+    lock_device(device_hash)
+    if args.link_local:
+        lock_library(args.link_local.resolve())
     for directory in ("inbox", "exports"):
         (workspace / directory).mkdir(parents=True, exist_ok=True)
     print(f"CAPTIA CONNECT · {workspace}", flush=True)
     poll = cloud_client(args.api, secret)
-    production = ProductionWorkspace(workspace, args.link_local.resolve() if args.link_local else None,
-                                     args.local_port, device_hash)
     if args.link_local:
         try:
             production.bind_local()

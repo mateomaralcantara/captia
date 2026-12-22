@@ -640,7 +640,7 @@ function wabLoadError(file){
     retry.disabled=false;
     retry.onclick=()=>location.reload();
 }
-// The engine only counts tabs with a current heartbeat. A recording keeps working offline.
+// The engine retains the last active report until finalization is confirmed.
 if (typeof crypto.randomUUID === 'function') {
     const recorderSession = crypto.randomUUID();
     let recorderSequence = 0;

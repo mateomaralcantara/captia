@@ -25,6 +25,12 @@ with tempfile.TemporaryDirectory() as temp:
                 time.sleep(.2)
             raise AssertionError(x)
         assert state['health']['ffmpeg']; assert b'CAPTIA OS' in urllib.request.urlopen(url+'/').read(); print('PASS: servidor, HTML y estado')
+        with urllib.request.urlopen(url + '/api/health') as response:
+            assert json.load(response) == {'service': 'CAPTIA LOCAL', 'ffmpeg': True}
+        with urllib.request.urlopen(url + '/api/operation-workers') as response:
+            assert json.load(response)['campaigns'] == {
+                'approved': 0, 'draft': 0, 'paused': 0, 'tasksInReview': 0, 'harnessActive': 0,
+            }
         try: urllib.request.urlopen(urllib.request.Request(url+'/api/idea',b'{"title":"no"}',{'Content-Type':'application/json'})); raise AssertionError('Escritura sin token permitida')
         except urllib.error.HTTPError as ex: assert ex.code==403
         print('PASS: escritura sin autorización bloqueada')

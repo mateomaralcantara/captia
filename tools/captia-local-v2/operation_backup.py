@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 FILES = (
     "state.json", "harness-state.json", "publisher.sqlite3", "monseo/monseo.sqlite3",
-    "operations.sqlite", ".captia-connect-device", "wab/sessions.sqlite3",
+    "operations.sqlite", ".captia-connect-device", "recording-activity.json", "wab/sessions.sqlite3",
 )
 
 

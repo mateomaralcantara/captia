@@ -15,6 +15,15 @@ export const InfrastructureReportSchema = z.object({
     clipper: z.number().int().nonnegative(), render: z.number().int().nonnegative(),
     publisher: z.number().int().nonnegative(),
     recorderReported: z.number().int().nonnegative().optional(),
+    recorderUnconfirmed: z.number().int().nonnegative().optional(),
+    recorderLedgerUnreadable: z.boolean().optional(),
+    linkCaptures: z.number().int().nonnegative().optional(),
+    activeRequests: z.number().int().nonnegative().optional(),
+    campaigns: z.object({
+      approved: z.number().int().nonnegative(), draft: z.number().int().nonnegative(),
+      paused: z.number().int().nonnegative(), tasksInReview: z.number().int().nonnegative(),
+      harnessActive: z.number().int().nonnegative(),
+    }).optional(),
   }).optional(),
   gpu: z.array(z.string().max(200)).max(32),
   disks: z.array(z.object({
@@ -22,6 +31,7 @@ export const InfrastructureReportSchema = z.object({
   })).max(64),
   services: z.array(z.object({
     id: z.string().max(24),
+    health: z.enum(["operational", "degraded", "stopped", "unverified"]).optional(),
     candidates: z.array(z.number().int().positive()).max(200),
     pids: z.array(z.object({
       id: z.number().int().positive(), uptimeSeconds: z.number().nonnegative().nullable(),

@@ -82,6 +82,9 @@ class Harness:
                     pass  # Never mask the original persistence error.
     def snapshot(self):
         with self.lock: return json.loads(json.dumps(self.runs[:40]))
+    def active_campaigns(self):
+        with self.lock:
+            return sum(run['mode'] == 'campaign' and run['status'] in ACTIVE for run in self.runs)
     def enqueue(self,d):
         if not isinstance(d,dict): raise ValueError('Solicitud inválida')
         mode=d.get('mode'); prompt=d.get('prompt')
