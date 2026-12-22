@@ -1,3 +1,24 @@
+## 2026-12-16 · producción 64/100 · candidato local 72/100
+
+El GET de estado y HTML confirmó 0.5.0 en 8766 (PID 7644) y 0.6.0-rc1 en 8767 (PID 1492 durante el ensayo). Solo el segundo sirvió reprioritize. El cálculo conserva los 64 puntos históricos de CAPTIA integrado. La vista previa independiente no reproduce las integraciones multimedia.
+
+Desde tools/monseo_candidate se verificaron los cambios de ubicación y las dos condiciones nuevas.
+
+| ID | Evidencia | Puntos sobre producción |
+|---|---|---|
+| 03 | test_monseo.TestEngine.test_overflow y test_replan pasaron tras separar módulos | 2 |
+| 05 | monseo_eval.py reprodujo 36/40 y 16/20 en los conjuntos propios | 2 |
+| 19 | test_retention.py y ejecución de schedule con política temporal. Archivo, conservación, purga, plazo inválido y tareas preservadas | 2 |
+| 21 | recovery_check.py mantuvo un bloqueo de escritura 130 s, 10 errores, recuperación en 130,87 s totales, tres resultados únicos, un intento por tarea e integridad correcta | 2 |
+
+La retención afecta únicamente a memory. Se activa con runtime/retention.json y dos enteros positivos, por ejemplo `{"active_days":30,"archive_days":90}`. El segundo plazo comienza al archivar. Revisión horaria. Desactivada por defecto.
+
+Para probar usar `python -I -B preview.py` solo mientras WAB LAN esté libre. Cerrar con Ctrl+C antes de activar WAB. El supervisor permanente sigue lanzando server.py, que verifica monseo_stable.lock antes de abrir datos. No usar el modo live-readonly del recorrido multimedia para evaluar el candidato aislado.
+
+`python -B prepare_release.py` prepara upgrade y rollback en releases y comprueba ambas bases desde una copia SQLite consistente. Ensayo f9534cbaba714bf7a0e5a80ea1dd96c2 con cero canales. No instala. Antes de promover se requiere validar CAPTIA integrado, comprobar inactividad, detener de forma controlada supervisor y servicio y regenerar el paquete en frío. Instalar únicamente archivos del manifiesto y el manifiesto al final. Conservar la base real. Para revertir antes de reabrir escrituras, recuperar los archivos de rollback y la base del corte en frío si hubo migración. Tras nuevas escrituras conciliar primero. Nunca instalar runtime ni una copia de ensayo.
+
+Quedan 14 condiciones. Trabajo local pendiente en 01 (especialidades), 18 (historial de decisiones y resultados), 22 (todos los controles), 23 (teclado y lector), 25 (recursos y costes por misión concurrente) y 26 (auditoría integral, solo se verificaron tres rechazos HTTP). Se necesita acceso a despliegues y permisos para 02, corpus autorizado para 04, observaciones reales para 06, 15 y 17, y autorización y acceso oficial para 12, 13 y 14. Los protocolos de 15 y 17 ya existen, sin exposición acreditada.
+
 ## Fase 4 · candidato sin activar · 16 condiciones pendientes
 
 Servicio 0.5.0 en 8766 con 64/100. Candidato aislado con 68/100 en la rúbrica local por 03 y 05. Faltan 01, 18, 04, 06, 14, 17, 12, 13, 15, 19, 02, 21, 22, 23, 25 y 26. Ninguna fase cerrada. No fusionar ni instalar los commits intermedios por separado.

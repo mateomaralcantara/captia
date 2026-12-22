@@ -3,8 +3,8 @@ import { getLang } from "@/lib/server";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "CAPTIA Control", template: "%s · CAPTIA Control" },
-  description: "Panel de operaciones de CAPTIA OS",
+  title: { default: "CAPTIA 6.0 Control", template: "%s · CAPTIA 6.0 Control" },
+  description: "Panel de operaciones de CAPTIA 6.0",
   robots: { index: false, follow: false },
 };
 

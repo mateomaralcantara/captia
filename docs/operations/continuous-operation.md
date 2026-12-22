@@ -1,4 +1,4 @@
-# CAPTIA OS · Continuidad operativa
+# CAPTIA 6.0 · Continuidad operativa
 
 ## Alcance de esta entrega
 

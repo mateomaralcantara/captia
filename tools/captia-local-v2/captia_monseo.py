@@ -6,8 +6,6 @@ from contextlib import contextmanager
 import monseo_tools as EXTRA
 import monseo_ops as ops
 import monseo_research as research
-import monseo_ab as ab
-import monseo_studies as studies
 VERSION='0.5.0'
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def ident(): return uuid.uuid4().hex
@@ -28,7 +26,6 @@ TOOLS={
  'workflow':('30-01','Flujo editorial: ranking → brief → revisión SEO')}
 TOOLS.update({k:(v['agent'],v['name']) for k,v in EXTRA.SPECS.items()})
 TOOLS.update({'audit_'+a:(a,'Extraer evidencia de '+field) for a,field in research.FOCUS.items()})
-TOOLS['audit_02-03']=('02-03','Clasificar intención de búsqueda en español')
 TOOLS.update(viralcine=('17-05','Plano ViralCine a SEO'), verify_video=('19-04','Comprobar video público YouTube'))
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS watches(channel TEXT PRIMARY KEY REFERENCES channels(id), geo TEXT, due REAL);
@@ -65,7 +62,7 @@ class Engine:
             if version<2 and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone():
                 from monseo_backup import copy_database
                 copy_database(self.path,self.path.with_name('pre-v2-'+ident()+'.sqlite3'))
-            c.executescript('BEGIN IMMEDIATE;'+SCHEMA+ops.SCHEMA+studies.SCHEMA+ab.SCHEMA)
+            c.executescript('BEGIN IMMEDIATE;'+SCHEMA+ops.SCHEMA)
             c.execute('PRAGMA user_version=2')
             c.execute("INSERT OR IGNORE INTO settings VALUES ('stop','0')")
             for f in registry:
@@ -102,9 +99,9 @@ class Engine:
         with self.db() as c:
             s={k:self.rows(c,k) for k in ('channels','sources','opportunities','tasks','events','memory','metrics','experiments','approvals')}; s['stopped']=self.stop(c)
             s['channels']=self.rows(c,'channels',-1)
-            s['tasks']=[dict(x) for x in c.execute('''SELECT * FROM tasks WHERE status IN ('queued','waiting','running','error','review')
+            s['tasks']=[dict(x) for x in c.execute('''SELECT * FROM tasks WHERE status IN ('queued','running','error','review')
                         OR id IN (SELECT id FROM tasks ORDER BY rowid DESC LIMIT 200)
-                        OR id IN (SELECT parent FROM steps JOIN tasks ON tasks.id=steps.task WHERE tasks.status IN ('queued','waiting'))
+                        OR id IN (SELECT parent FROM steps JOIN tasks ON tasks.id=steps.task WHERE tasks.status='queued')
                         ORDER BY rowid DESC''')]
             ids=[x['id'] for x in s['tasks']]
             s['approvals']=[dict(x) for x in c.execute('SELECT * FROM approvals WHERE task IN (SELECT value FROM json_each(?))',(dump(ids),))]
@@ -149,10 +146,10 @@ class Engine:
             elif a in ('cancel','retry'):
                 r=c.execute('SELECT * FROM tasks WHERE id=?',(d.get('id'),)).fetchone()
                 if not r: raise ValueError('Tarea inexistente')
-                if a=='cancel' and r['status'] in ('queued','waiting'):
+                if a=='cancel' and r['status']=='queued':
                     c.execute('''WITH RECURSIVE branch(id) AS (SELECT ? UNION SELECT task FROM steps JOIN branch ON parent=branch.id)
-                                 UPDATE tasks SET status='cancelled',finished=? WHERE id IN branch AND status IN ('queued','waiting') ''',(r['id'],t))
-                elif a=='retry' and r['status'] in ('error','review') and r['attempt']<3 and not self.stop(c) and ops.active(c)<25: c.execute("UPDATE tasks SET status='queued',error=NULL,started=NULL,finished=NULL WHERE id=?",(r['id'],)); self.wake.set()
+                                 UPDATE tasks SET status='cancelled',finished=? WHERE id IN branch AND status='queued' ''',(r['id'],t))
+                elif a=='retry' and r['status'] in ('error','review') and r['attempt']<3 and not self.stop(c): c.execute("UPDATE tasks SET status='queued',error=NULL,started=NULL,finished=NULL WHERE id=?",(r['id'],)); self.wake.set()
                 else: raise ValueError('Transición no permitida')
                 self.event(c,r['id'],a,'Acción humana'); return {'id':r['id']}
             else:
@@ -164,40 +161,6 @@ class Engine:
                     elif re.fullmatch('[A-Z]{2}',geo):
                         c.execute('INSERT OR REPLACE INTO watches VALUES (?,?,?)',(ch,geo,time.time()))
                     else: raise ValueError('País inválido')
-                elif a=='assign':
-                    return ab.assign(c,ch,i,t,d,txt,studies.register)
-                elif a=='cohort':
-                    studies.register(c,ch,i,t,d,txt)
-                elif a=='evaluate':
-                    return ab.uncertainty(c,studies.evaluate(c,self.scoped(c,'studies',d.get('id'),ch)))
-                elif a=='trace':
-                    task=self.scoped(c,'tasks',d.get('task'),ch)
-                    chain=[]
-                    while task:
-                        key=task['id']
-                        step=c.execute('SELECT * FROM steps WHERE task=?',(key,)).fetchone()
-                        item=dict(task=task,step=dict(step) if step else None)
-                        for name,query in {
-                            'decisions':'SELECT * FROM approvals WHERE task=?',
-                            'events':'SELECT * FROM events WHERE task=? ORDER BY id',
-                            'reservations':'SELECT * FROM calendar WHERE task=?',
-                            'results':'SELECT o.* FROM outcomes o JOIN calendar b ON b.id=o.reservation WHERE b.task=? ORDER BY day,metric'
-                        }.items():
-                            item[name]=[dict(x) for x in c.execute(query,(key,))]
-                        op=json.loads(task['input']).get('opportunity')
-                        if op:
-                            item['opportunity']=self.scoped(c,'opportunities',op,ch)
-                            item['source']=self.scoped(c,'sources',item['opportunity']['source'],ch)
-                        chain.append(item)
-                        task=self.scoped(c,'tasks',step['parent'],ch) if step and step['parent'] else None
-                    return dict(chain=chain[::-1],external_execution_verified=False)
-                elif a=='reprioritize':
-                    row=c.execute('SELECT mission FROM steps JOIN tasks ON task=id WHERE task=? AND channel=? AND status IN ("queued","waiting")',(d.get('task'),ch)).fetchone()
-                    if not row: raise ValueError('Paso pendiente requerido')
-                    i=row['mission']
-                    c.execute('UPDATE steps SET priority=? WHERE mission=?',(ops.priority(d),i))
-                    self.event(c,d['task'],'priority',d['priority'])
-                    self.wake.set()
                 elif a=='mission':
                     ops.plan(self,c,ch,d,i,t,TOOLS)
                 elif a=='reserve':
@@ -355,7 +318,6 @@ class Engine:
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')
             if self.stop(c) or c.execute("SELECT count(*) FROM tasks WHERE status='running'").fetchone()[0]>=self.workers: return False
-            ops.replan(self,c)
             r=c.execute(ops.NEXT).fetchone()
             if not r: return False
             r=dict(r); c.execute("UPDATE tasks SET status='running',started=?,attempt=attempt+1 WHERE id=?",(now(),r['id'])); self.event(c,r['id'],'running',r['agent'])
@@ -422,9 +384,30 @@ def get_engine(data,root,publisher,media,lock):
 
 def route(h,p,write,data,root,publisher,media,lock):
     if p!='/monseo' and not p.startswith('/api/monseo/'): return False
+
+    # MONSEO-PUBLIC-URL-STABLE: server.py has already checked the host, origin and token.
+    if p == '/api/monseo/public_url' and write:
+        import monseo_public_url as public
+        if not public.LOCK.acquire(blocking=False):
+            h.reply(429, {'error':'Otra consulta sigue activa'})
+            return True
+        try:
+            payload = h.body()
+            if not isinstance(payload, dict) or set(payload) != {'url'}:
+                raise ValueError('Se requiere una URL')
+            h.reply(200, {'result':public.analyze(payload['url'])})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except ValueError as e:
+            h.reply(400, {'error':str(e)[:300]})
+        except Exception:
+            h.reply(502, {'error':'Consulta pública no procesada'})
+        finally:
+            public.LOCK.release()
+        return True
     try:
         if p=='/monseo' and not write:
-            b=(Path(root)/'monseo_candidate.html').read_bytes(); h.send_response(200); h.send_header('Content-Type','text/html; charset=utf-8'); h.send_header('Cache-Control','no-store'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"); h.send_header('Content-Length',str(len(b))); h.end_headers(); h.wfile.write(b)
+            b=(Path(root)/'monseo.html').read_bytes(); h.send_response(200); h.send_header('Content-Type','text/html; charset=utf-8'); h.send_header('Cache-Control','no-store'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'"); h.send_header('Content-Length',str(len(b))); h.end_headers(); h.wfile.write(b)
         elif p=='/api/monseo/state' and not write: h.reply(200,get_engine(data,root,publisher,media,lock).snapshot())
         elif write and p.startswith('/api/monseo/'):
             h.reply(200,{'result':get_engine(data,root,publisher,media,lock).action(p.rsplit('/',1)[-1],h.body())})

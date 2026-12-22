@@ -1,4 +1,4 @@
-# CAPTIA OS · Continuidad operativa 1.4
+# CAPTIA 6.0 · Continuidad operativa 1.4
 
 Auditoría de la estación del 5 de diciembre de 2026, hora de Santo Domingo. Revisión de origen `c2ab4ad`.
 

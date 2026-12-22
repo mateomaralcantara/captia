@@ -1,5 +1,5 @@
 export const productionModules = {
-  control: { label: "CAPTIA OS", file: "captia-prototipo.html", local: "/" },
+  control: { label: "CAPTIA 6.0", file: "captia-prototipo.html", local: "/" },
   monseo: { label: "MonSEO", file: "monseo.html", local: "/monseo" },
   "recorder-pro": { label: "Cinema Recorder", file: "recorder-pro.html", local: "/recorder-pro" },
   "studio-pro": { label: "Supra Studio", file: "studio-pro.html", local: "/studio-pro" },

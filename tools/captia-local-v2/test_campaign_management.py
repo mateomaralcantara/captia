@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from captia_publisher import Publisher, stamp
+from captia_publisher import Publisher, date, stamp
 
 class CampaignManagementTests(unittest.TestCase):
     def setUp(self):
@@ -47,5 +47,27 @@ class CampaignManagementTests(unittest.TestCase):
         self.assertFalse(self.p.tick())
         with self.assertRaises(ValueError): self.p.action('resume',{'id':'c'})
         self.assertTrue(self.act('delete',revision=1)['deleted'])
+
+    def test_intensive_reschedules_paused_campaign_without_reopening_history(self):
+        self.seed('paused','uploaded','remote')
+        with self.p.conn() as c:
+            c.execute("""UPDATE campaigns SET config='{"facebook_public":true}' WHERE id='c'""")
+            c.executemany("""INSERT INTO tasks(id,campaign,account,media,fingerprint,title,description,tags,status,due)
+                VALUES(?,'c','a',?,?,'title','','[]',?,?)""",[
+                ('first','m1','hash1','scheduled','2025-01-01T00:00:00+00:00'),
+                ('second','m2','hash2','scheduled','2025-01-02T00:00:00+00:00'),
+                ('uncertain','m3','hash3','review','2025-01-03T00:00:00+00:00'),
+            ])
+        before={t['id']:t for t in self.p.state()['tasks']}
+        result=self.p.action('intensive',dict(id='c',revision=0,start=stamp()))
+        self.assertEqual(result['rescheduled'],2)
+        state=self.p.state()
+        tasks={t['id']:t for t in state['tasks']}
+        self.assertEqual(tasks.keys(),before.keys())
+        self.assertEqual(tasks['t'],before['t'])
+        self.assertEqual(tasks['uncertain'],before['uncertain'])
+        self.assertEqual(state['campaigns'][0]['status'],'paused')
+        self.assertEqual((date(tasks['second']['due'])-date(tasks['first']['due'])).total_seconds(),60)
+        self.assertFalse(self.p.intensive_tick())
 
 if __name__=='__main__': unittest.main()

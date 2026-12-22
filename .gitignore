@@ -15,3 +15,7 @@ apps/web/next-env.d.ts
 
 # Temporary local AV integration clusters
 /.testpg*/
+
+/tools/captia-local-v2/data/
+__pycache__/
+*.pyc

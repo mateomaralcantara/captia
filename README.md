@@ -1,4 +1,8 @@
-# CAPTIA OS
+# CAPTIA 6.0
+
+Versión de integración para producción audiovisual. [Operación y validación](docs/CAPTIA-6.md).
+
+## Arquitectura original
 
 Plataforma para crear, administrar y comercializar dispositivos Android (virtuales y físicos),
 telefonía IP propia, correo propio, identidades digitales y agentes de IA, gestionada desde

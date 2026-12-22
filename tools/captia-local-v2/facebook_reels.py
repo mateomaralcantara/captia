@@ -1,8 +1,22 @@
-"""Facebook Reels adapter. Credentials never appear in URLs or error bodies."""
+"""Facebook Reels adapter. Credentials stay in headers and diagnostics omit provider text."""
 import json, re, http.client
 from urllib.parse import urlencode
 
 VERSION = 'v25.0'
+REELS_PERMISSIONS = frozenset({'pages_show_list', 'pages_read_engagement', 'pages_manage_posts'})
+
+
+def graph_error(status, result):
+    error = result.get('error') if isinstance(result, dict) else None
+    details = [f'HTTP {status}']
+    if isinstance(error, dict):
+        for key in ('code', 'error_subcode'):
+            value = error.get(key)
+            if type(value) is int:
+                details.append(f'{key}={value}')
+    return RuntimeError('Meta rechazó la solicitud (' + ', '.join(details) + ')')
+
+
 def request(host, path, token, method='GET', fields=None, file=None):
     if host not in ('graph.facebook.com','rupload.facebook.com'):
         raise ValueError('Servidor Meta inválido')
@@ -21,9 +35,15 @@ def request(host, path, token, method='GET', fields=None, file=None):
         else: conn.request(method,path,body,headers)
         res=conn.getresponse()
         raw=res.read(2*1024*1024)
-        if not 200<=res.status<300: raise RuntimeError('Meta rechazó la solicitud (HTTP %d); verifica permisos y cuenta' % res.status)
-        result=json.loads(raw)
-        if not isinstance(result,dict) or 'error' in result: raise RuntimeError('Meta devolvió una respuesta inválida')
+        try:
+            result=json.loads(raw)
+        except ValueError:
+            if not 200<=res.status<300:
+                raise graph_error(res.status,None) from None
+            raise
+        if not 200<=res.status<300 or isinstance(result,dict) and 'error' in result:
+            raise graph_error(res.status,result)
+        if not isinstance(result,dict): raise RuntimeError('Meta devolvió una respuesta inválida')
         return result
     except (OSError,http.client.HTTPException,ValueError):
         raise RuntimeError('No se pudo confirmar la respuesta de Meta; no se reintenta automáticamente') from None
@@ -43,12 +63,17 @@ def page_id(value):
 
 def pages(token):
     token=valid_token(token); result=[]; after=None; seen=set()
+    permissions=graph('me/permissions',token,fields={'limit':100})
+    granted={row['permission'] for row in permissions.get('data',[]) if row.get('status')=='granted'}
+    missing=REELS_PERMISSIONS-granted
+    if missing:
+        raise ValueError('Permisos Meta requeridos: '+', '.join(sorted(missing)))
     for _ in range(30):
         fields={'fields':'id,name,tasks,access_token','limit':100}
         if after: fields['after']=after
         data=graph('me/accounts',token,fields=fields)
         for page in data.get('data',[]):
-            if 'CREATE_CONTENT' not in page.get('tasks',[]): continue
+            if not {'CREATE_CONTENT','PROFILE_PLUS_CREATE_CONTENT','PROFILE_PLUS_FULL_CONTROL'}.intersection(page.get('tasks',[])): continue
             pid=page_id(page.get('id')); pt=valid_token(page.get('access_token'))
             if pid in seen: continue
             identity=graph('me',pt,fields={'fields':'id,name'})
@@ -62,17 +87,28 @@ def pages(token):
     raise RuntimeError('Demasiadas páginas; importación incompleta')
 
 def start(token,page):
+    page=page_id(page)
     if graph('me',token,fields={'fields':'id'}).get('id')!=page: raise RuntimeError('Token no corresponde a la página')
-    return page_id(graph('me/video_reels',token,'POST',{'upload_phase':'start'}).get('video_id'))
+    return page_id(graph(page+'/video_reels',token,'POST',{'upload_phase':'start'}).get('video_id'))
 
 def upload(token,rid,path):
     r=request('rupload.facebook.com','/video-upload/'+VERSION+'/'+page_id(rid),token,'POST',file=path)
     if r.get('success') is not True: raise RuntimeError('Meta no confirmó la carga')
 
-def finish(token,rid,title,description):
-    r=graph('me/video_reels',token,'POST',{'upload_phase':'finish','video_id':page_id(rid),'video_state':'PUBLISHED','title':title,'description':description})
+def finish(token,page,rid,title,description):
+    r=graph(page_id(page)+'/video_reels',token,'POST',{'upload_phase':'finish','video_id':page_id(rid),'video_state':'PUBLISHED','title':title,'description':description})
     if r.get('success') is not True: raise RuntimeError('Meta no confirmó la publicación')
 
 def status(token,rid):
     return graph(page_id(rid),token,fields={'fields':'id,status,permalink_url'})
+
+
+def permalink(value):
+    if not isinstance(value,str):
+        return None
+    if re.fullmatch(r'/reel/[0-9]+/?',value):
+        return 'https://www.facebook.com'+value
+    if value.startswith('https://www.facebook.com/'):
+        return value
+    return None
 

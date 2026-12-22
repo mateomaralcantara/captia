@@ -124,7 +124,7 @@ try {
         $Listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
         $Local = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])server\.py(?:[\s"]|$)' })
         $Connect = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])(?:captia_connect|supervised_connect)\.py(?:[\s"]|$)' })
-        $Wab = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])wab\.py(?:[\s"]|$)' })
+        $Wab = @($Processes | Where-Object { $_.Name -match '^python' -and $_.CommandLine -match '(?i)(?:^|[\\/\s"])wab\.py(?:[\s"]|$)|captia_wab\.start\(' })
         $Ollama = @($Processes | Where-Object Name -eq 'ollama.exe')
         $Specs = @(
                 @{ id = 'local'; processes = $Local; ports = @($LocalPort); probe = "http://127.0.0.1:$LocalPort/api/health?monseo=1" },
@@ -155,7 +155,7 @@ try {
                 $Snapshot = @{ observedAt = [DateTimeOffset]::UtcNow.ToString('o'); pid = $PID; services = $Health; maintenance = (Test-Maintenance) }
                 [IO.File]::WriteAllText("$Heartbeat.tmp", ($Snapshot | ConvertTo-Json -Compress))
                 if ([IO.File]::Exists($Heartbeat)) {
-                    [IO.File]::Replace("$Heartbeat.tmp", $Heartbeat, $null)
+                    [IO.File]::Replace("$Heartbeat.tmp", $Heartbeat, [System.Management.Automation.Language.NullString]::Value)
                 } else { [IO.File]::Move("$Heartbeat.tmp", $Heartbeat) }
             } catch { Write-Warning 'No se pudo guardar el heartbeat del supervisor.' }
         }

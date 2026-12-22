@@ -1,4 +1,4 @@
-# CAPTIA OS 2.0 — laboratorio privado local
+# CAPTIA 6.0 2.0 — laboratorio privado local
 
 Entrega incremental para Windows/Linux. No es una reescritura del backend NestJS ni una migración de Supabase. El HTML reemplaza el prototipo bajo `docs/prototipo/` y el servicio local se instala separadamente. El instalador conserva el HTML original y se niega a sobrescribir una instalación existente. No subas copias de respaldo, videos ni credenciales a GitHub.
 
