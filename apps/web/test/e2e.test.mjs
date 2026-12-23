@@ -588,7 +588,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
       const mutedTone = await levels();
       assert.ok(mutedTone[0] < both[0]-15 && mutedTone[1] > both[1]-8, JSON.stringify({both, mutedTone}));
       await toneA.locator('[data-pro="mute"]').click();
-      await toneA.locator('summary').click();
+      await toneA.locator('summary').filter({hasText:/Ecualizaci/}).click();
       await toneA.locator('[data-pro="preset"]').selectOption("podcast");
       await page.waitForFunction(() => proChannels.get("local-test-tone-a").compOn && proChannels.get("local-test-tone-a").eqOn && proChannels.get("local-test-tone-a").highpass);
       assert.equal(await toneA.locator('[data-pro="compOn"]').isChecked(), true);
