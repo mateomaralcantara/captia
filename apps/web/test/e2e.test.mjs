@@ -292,7 +292,9 @@ test("producción conserva las interfaces originales sin exigir organización pa
     const original = await readFile(path.join(root, "tools/captia-local-v2", source), "utf8");
     const response = await page.goto(`${webUrl}/produccion/${route}`);
     assert.equal(response.status(), 200, route);
-    assert.match(response.headers()["permissions-policy"], /camera=\(self\)/);
+    assert.equal(response.headers()['permissions-policy'], route === 'recorder-pro'
+      ? 'camera=(self), microphone=(self), geolocation=()'
+      : 'camera=(), microphone=(), geolocation=()', route);
     assert.equal(await page.locator("#captia-cloud-nav a[aria-current=page]").count(), 1);
     const missing = await page.evaluate((html) => {
       const doc = new DOMParser().parseFromString(html, "text/html");
