@@ -703,7 +703,7 @@ async function decode(file,min,max) {
   if(!file || file.size>25*1024*1024)throw Error('Selecciona un archivo de hasta 25 MB.');
   const C=window.AudioContext||window.webkitAudioContext;
   if(!C)throw Error('Audio Web no disponible.');
-  const ctx=new C();
+  const ctx=new C({sampleRate:48000});
   try {
     const audio=await ctx.decodeAudioData(await file.arrayBuffer());
     if(audio.duration<min || audio.duration>max)throw Error('Duración requerida: '+min+'–'+max+' segundos.');
@@ -711,7 +711,7 @@ async function decode(file,min,max) {
   } finally {await ctx.close();}
 }
 async function render(audio,rate,clean) {
-  const ctx=new OfflineAudioContext(1,Math.round(audio.duration*rate),rate);
+  const ctx=new OfflineAudioContext(1,Math.round(audio.length*rate/audio.sampleRate),rate);
   const source=ctx.createBufferSource();source.buffer=audio;
   if(clean){
     const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=85;hp.Q.value=.707;
