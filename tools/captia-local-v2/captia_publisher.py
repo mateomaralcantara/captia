@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from urllib.request import Request, build_opener, ProxyHandler
 from operation_environment import require_live_publication
 import facebook_reels as FB
+import instagram_reels as IG
 
 SCOPES=['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly']
 FAMILIES={'Editorial':['Títulos','Descripción','Etiquetas'], 'Estrategia':['Distribución','Calendario','Frecuencia'], 'Cuentas':['OAuth','Identidad','Permisos'], 'Calidad':['Archivo','Derechos','Duplicados'], 'Ejecución':['YouTube','Entrega manual','Recuperación'], 'Analítica':['Verificación','Métricas','Auditoría']}
@@ -79,9 +80,22 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         with self.conn() as c:
             return {'accounts':[dict(r) for r in c.execute('SELECT id,platform,remote_id,name,enabled,secret IS NOT NULL AS credentials_stored FROM accounts ORDER BY name')], 'campaigns':[{**dict(r), 'config':json.loads(r['config'])} for r in c.execute('SELECT id,name,status,created,error,config,revision FROM campaigns ORDER BY created DESC')], 'tasks':[dict(r) for r in c.execute('SELECT t.*,a.name account_name,a.platform FROM tasks t JOIN accounts a ON a.id=t.account ORDER BY COALESCE(t.due,\'\') DESC')], 'history':[dict(r) for r in c.execute('SELECT campaign,revision,at,actor,changes FROM campaign_history ORDER BY id DESC LIMIT 200')], 'audit':[dict(r) for r in c.execute('SELECT at,message FROM audit ORDER BY id DESC LIMIT 80')], 'families':FAMILIES,'oauth_dependencies':all(importlib.util.find_spec(n) is not None for n in ('googleapiclient','google_auth_oauthlib'))}
     def action(self,p,d):
+        if p=='launch_pending': return self.launch_pending(d)
+        if p=='instagram_connect':
+            token=FB.valid_token(d.get('token'))
+            accounts=IG.accounts(token)
+            if not accounts: raise ValueError('No se encontraron cuentas profesionales Instagram vinculadas')
+            encrypted=[(iid,name,protect(pt.encode())) for iid,name,pt in accounts]
+            with self.conn() as c:
+                c.execute('BEGIN IMMEDIATE')
+                for iid,name,secret in encrypted:
+                    c.execute('INSERT INTO accounts(id,platform,remote_id,name,secret) VALUES(?,?,?,?,?) ON CONFLICT(platform,remote_id) DO UPDATE SET name=excluded.name,secret=excluded.secret,enabled=1',(ident(),'instagram',iid,name,secret))
+                self.audit(c,'Cuentas Instagram vinculadas: '+str(len(encrypted)))
+            return {'connected':len(encrypted)}
         if p=='facebook_connect':
             token=FB.valid_token(d.get('token'))
             try: pages=FB.pages(token)
+            except (ValueError,RuntimeError): raise
             except Exception: raise RuntimeError('No se pudieron validar las páginas en Meta; revisa el token y permisos') from None
             if not pages: raise ValueError('No se encontraron páginas autorizadas para crear contenido')
             encrypted=[(pid,name,protect(pt.encode())) for pid,name,pt in pages]
@@ -101,7 +115,6 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         if p=='campaign': return self.create(d)
         if p=='approve': return self.approve(d)
         if p=='intensive': return self.intensive(d)
-        if p=='launch_pending': return self.launch_pending(d)
         if p in ('campaign_cancel','campaign_archive','campaign_delete'): return self.manage_campaign(p,d)
         if p=='edit':
             title=str(d.get('title','')).strip(); description=str(d.get('description',''))
@@ -248,13 +261,31 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         with self.conn() as c:
             c.execute('BEGIN IMMEDIATE')
             cam=c.execute('SELECT * FROM campaigns WHERE id=?',(d.get('id'),)).fetchone()
-            if not cam or cam['status']!='draft' or cam['revision']!=d.get('revision'): raise ValueError('Recarga el borrador antes de cambiar el modo')
+            if not cam or cam['status'] not in ('draft','paused') or cam['revision']!=d.get('revision'):
+                raise ValueError('Recarga el borrador o la campaña pausada antes de cambiar el modo')
             cfg=json.loads(cam['config'])
-            if c.execute("SELECT 1 FROM tasks WHERE campaign=? AND (status!='draft' OR remote_id IS NOT NULL)",(cam['id'],)).fetchone(): raise ValueError('Solo borradores sin ejecución')
+            if cam['status']=='draft' and c.execute("SELECT 1 FROM tasks WHERE campaign=? AND (status!='draft' OR remote_id IS NOT NULL)",(cam['id'],)).fetchone(): raise ValueError('Solo borradores sin ejecución')
             cfg.update(start=stamp(max(start,now())),schedule_mode='intensive')
+            scheduled=0
+            if cam['status']=='paused':
+                pending=c.execute("""SELECT t.id,t.account,a.enabled,a.platform,a.secret IS NOT NULL AS authorized
+                    FROM tasks t LEFT JOIN accounts a ON a.id=t.account
+                    WHERE t.campaign=? AND t.status='scheduled'
+                    AND NULLIF(TRIM(t.remote_id),'') IS NULL AND NULLIF(TRIM(t.remote_url),'') IS NULL
+                    ORDER BY t.due,t.rowid""",(cam['id'],)).fetchall()
+                next_due={}
+                interval=timedelta(seconds=60)
+                for task in pending:
+                    if not task['enabled'] or not task['authorized'] or task['platform'] not in ('youtube','facebook') or (task['platform']=='facebook' and cfg.get('facebook_public') is not True):
+                        raise ValueError('Modo intensivo requiere destinos API autorizados')
+                    account=task['account']
+                    due=next_due.get(account,date(cfg['start']))
+                    c.execute('UPDATE tasks SET due=? WHERE id=?',(stamp(due),task['id']))
+                    next_due[account]=due+interval
+                    scheduled+=1
             c.execute('UPDATE campaigns SET config=? WHERE id=?',(json.dumps(cfg),cam['id']))
-            self._history(c,cam['id'],'operator',{'schedule_mode':'intensive','interval_seconds':60,'start':cfg['start']})
-        return {'saved':True}
+            self._history(c,cam['id'],'operator',{'schedule_mode':'intensive','interval_seconds':60,'start':cfg['start'],'rescheduled':scheduled})
+        return {'saved':True,'rescheduled':scheduled}
     def edit_campaign(self,d):
         name=str(d.get('name','')).strip(); frequency=d.get('frequency'); start=date(d.get('start'))
         if not name or len(name)>120 or type(frequency) is not int or not 1<=frequency<=5: raise ValueError('Valid name, frequency (1-5), and date required')
@@ -312,7 +343,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             m=self.lookup('media',mid)
             if not m or m.get('kind')!='clip': raise ValueError('Solo clips registrados')
         if d.get('schedule_mode','daily') not in ('daily','intensive'): raise ValueError('Modo inválido')
-        cfg=dict(schedule_mode=d.get('schedule_mode','daily'),media=list(dict.fromkeys(media)),accounts=list(dict.fromkeys(accounts)),frequency=freq,start=stamp(start),kids=d['kids'],synthetic=d['synthetic'],privacy=privacy,strategy=strategy,ai=d.get('ai') is True,facebook_public=d.get('facebook_public') is True)
+        cfg=dict(schedule_mode=d.get('schedule_mode','daily'),media=list(dict.fromkeys(media)),accounts=list(dict.fromkeys(accounts)),frequency=freq,start=stamp(start),kids=d['kids'],synthetic=d['synthetic'],privacy=privacy,strategy=strategy,ai=d.get('ai') is True,facebook_public=d.get('facebook_public') is True,instagram_public=d.get('instagram_public') is True)
         cid=ident(); name=str(d.get('name','Campaña')).strip()[:120] or 'Campaña'
         with self.conn() as c:
             for aid in cfg['accounts']:
@@ -358,6 +389,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
                 a=c.execute('SELECT * FROM accounts WHERE id=?',(t['account'],)).fetchone()
                 if not a or not a['enabled']: raise ValueError('Cuenta deshabilitada; no se aprueba la campaña')
                 if cfg.get('schedule_mode')=='intensive' and (not a['secret'] or a['platform'] not in ('youtube','facebook') or (a['platform']=='facebook' and not cfg.get('facebook_public'))): raise ValueError('Modo intensivo requiere destinos API autorizados')
+                if a['platform']=='instagram' and cfg.get('instagram_public') is True and not a['secret']: raise ValueError('Conecta Instagram por API antes de aprobar')
                 if a['platform']=='facebook' and cfg.get('facebook_public') is True and not a['secret']: raise ValueError('Conecta Facebook por API antes de aprobar')
                 if c.execute("SELECT 1 FROM tasks WHERE account=? AND fingerprint=? AND id<>? AND status NOT IN ('draft','cancelled','duplicate')",(t['account'],t['fingerprint'],t['id'])).fetchone():
                     c.execute("UPDATE tasks SET status='duplicate',error='Mismo archivo y cuenta ya registrados en otra tarea' WHERE id=?",(t['id'],)); duplicate+=1; continue
@@ -384,14 +416,32 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         return service
     def dispatch(self,t):
         with self.conn() as c:
-            if c.execute("SELECT 1 FROM tasks WHERE id=? AND NULLIF(TRIM(remote_id),'') IS NOT NULL",(t['id'],)).fetchone():
+            if c.execute("SELECT 1 FROM tasks WHERE id=? AND (NULLIF(TRIM(remote_id),'') IS NOT NULL OR NULLIF(TRIM(remote_url),'') IS NOT NULL)",(t['id'],)).fetchone():
                 raise RuntimeError('La tarea ya tiene identificador remoto; requiere verificación')
+            if c.execute("""SELECT 1 FROM tasks WHERE account=? AND fingerprint=? AND id<>?
+                AND (status IN ('uploading','uploaded','review','manual_confirmed')
+                     OR NULLIF(TRIM(remote_id),'') IS NOT NULL OR NULLIF(TRIM(remote_url),'') IS NOT NULL)""",
+                (t['account'],t['fingerprint'],t['id'])).fetchone():
+                raise RuntimeError('El mismo archivo ya tiene una ejecución registrada en esta cuenta')
             a=c.execute('SELECT * FROM accounts WHERE id=?',(t['account'],)).fetchone(); cfg=json.loads(c.execute('SELECT config FROM campaigns WHERE id=?',(t['campaign'],)).fetchone()[0])
         if not a or not a['enabled']: raise RuntimeError('Cuenta deshabilitada')
         m=self.lookup('media',t['media']); path=self.media_path(m); h=hashlib.sha256()
         with path.open('rb') as f:
             for chunk in iter(lambda:f.read(1024*1024),b''): h.update(chunk)
         if h.hexdigest()!=t['fingerprint']: raise RuntimeError('Archivo modificado después de aprobación')
+        if a['platform']=='instagram' and cfg.get('instagram_public') is True:
+            if not a['secret']: raise RuntimeError('Instagram requiere credencial API')
+            require_live_publication()
+            if cfg.get('synthetic'): raise RuntimeError('Contenido sintético Instagram requiere revisión y publicación manual')
+            token=FB.valid_token(protect(a['secret'],True).decode())
+            caption=(t['title']+'\n\n'+t['description']+'\n'+' '.join('#'+re.sub(r'\s+','',tag.lstrip('#')) for tag in json.loads(t['tags'])))[:2200]
+            cid,upload_path=IG.start(token,a['remote_id'],caption)
+            with self.conn() as c: c.execute('UPDATE tasks SET remote_id=? WHERE id=?',('container:'+cid,t['id']))
+            IG.upload(token,path,upload_path)
+            rid=IG.publish(token,a['remote_id'],cid)
+            with self.conn() as c: c.execute('UPDATE tasks SET remote_id=? WHERE id=?',(rid,t['id']))
+            self.verify(t['id'],a)
+            return
         if a['platform']=='facebook' and cfg.get('facebook_public') is True:
             if not a['secret']: raise RuntimeError('Facebook requiere una credencial de página')
             require_live_publication()
@@ -399,7 +449,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
             rid=FB.start(token,a['remote_id'])
             with self.conn() as c: c.execute('UPDATE tasks SET remote_id=? WHERE id=?',(rid,t['id']))
             FB.upload(token,rid,path)
-            FB.finish(token,rid,t['title'],t['description'])
+            FB.finish(token,a['remote_id'],rid,t['title'],t['description'])
             self.verify(t['id'],a)
             return
         if a['platform']!='youtube':
@@ -417,14 +467,25 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         self.verify(t['id'],a,service)
     def verify(self,tid,a,service=None):
         with self.conn() as c: t=c.execute('SELECT * FROM tasks WHERE id=?',(tid,)).fetchone(); cfg=json.loads(c.execute('SELECT config FROM campaigns WHERE id=?',(t['campaign'],)).fetchone()[0])
+        if a['platform']=='instagram':
+            if not a['secret']: raise RuntimeError('Instagram requiere credencial API')
+            if t['remote_id'].startswith('container:'): raise RuntimeError('Contenedor registrado; publicación no confirmada, verifica en Instagram antes de repetir')
+            token=FB.valid_token(protect(a['secret'],True).decode())
+            IG.identity(token,a['remote_id'])
+            item=IG.status(token,t['remote_id'])
+            url=item.get('permalink')
+            ok=item.get('id')==t['remote_id'] and item.get('media_product_type')=='REELS' and (item.get('owner') or {}).get('id')==a['remote_id'] and isinstance(url,str) and url.startswith('https://www.instagram.com/')
+            with self.conn() as c:
+                c.execute('UPDATE tasks SET status=?,remote_url=?,metrics=?,error=?,finished=?,metrics_requested=0 WHERE id=?',('uploaded' if ok else 'review',url if ok else None,json.dumps({'checked':stamp()}),None if ok else 'Publicación Instagram pendiente de confirmar',stamp(),tid))
+                self.audit(c,'Verificación Instagram: '+tid)
+            return
         if a['platform']=='facebook':
             if not a['secret']: raise RuntimeError('Facebook requiere una credencial de página')
             token=FB.valid_token(protect(a['secret'],True).decode())
             if FB.graph('me',token,fields={'fields':'id'}).get('id')!=a['remote_id']: raise RuntimeError('Identidad Facebook no coincide')
             item=FB.status(token,t['remote_id']); s=item.get('status',{})
             ok=item.get('id')==t['remote_id'] and s.get('video_status')=='ready' and s.get('publishing_phase',{}).get('status')=='complete'
-            url=item.get('permalink_url','')
-            if not isinstance(url,str) or not url.startswith('https://www.facebook.com/'): url=None
+            url=FB.permalink(item.get('permalink_url'))
             with self.conn() as c:
                 c.execute('UPDATE tasks SET status=?,remote_url=?,metrics=?,error=?,finished=?,metrics_requested=0 WHERE id=?',('uploaded' if ok else 'review',url,json.dumps({'checked':stamp(),'video_status':s.get('video_status'),'publishing_status':s.get('publishing_phase',{}).get('status')}),None if ok else 'Publicación Facebook pendiente de confirmar',stamp(),tid))
                 self.audit(c,'Verificación Facebook: '+tid)
@@ -447,12 +508,15 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
         # Claim at most five distinct accounts atomically; never overlap a single account.
         with self.conn() as c:
             c.execute('BEGIN IMMEDIATE')
+            capacity=5-c.execute("SELECT COUNT(*) FROM tasks WHERE status='uploading'").fetchone()[0]
+            if capacity<=0: return False
             candidates=c.execute("""SELECT t.* FROM tasks t JOIN campaigns p ON p.id=t.campaign
                 WHERE t.status='scheduled' AND p.status='approved' AND NULLIF(TRIM(t.remote_id),'') IS NULL
                 AND json_extract(p.config,'$.schedule_mode')='intensive' AND t.due<=?
                 AND NOT EXISTS (SELECT 1 FROM tasks u WHERE u.account=t.account AND u.status='uploading')
                 AND NOT EXISTS (SELECT 1 FROM tasks u WHERE u.campaign=t.campaign AND u.account=t.account AND u.status='review')
-                AND NOT EXISTS (SELECT 1 FROM tasks u WHERE u.campaign=t.campaign AND u.account=t.account AND u.finished>?)
+                AND NULLIF(TRIM(t.remote_url),'') IS NULL
+                AND NOT EXISTS (SELECT 1 FROM tasks u WHERE u.account=t.account AND u.finished>? AND (u.status='uploaded' OR u.remote_id IS NOT NULL))
                 ORDER BY t.due,t.rowid""",(stamp(),stamp(now()-timedelta(seconds=60)))).fetchall()
             batch=[]; accounts=set()
             for t in candidates:
@@ -462,7 +526,7 @@ CREATE TABLE IF NOT EXISTS campaign_history(id INTEGER PRIMARY KEY, campaign TEX
                     accounts.add(t['account']); continue
                 c.execute("UPDATE tasks SET status='uploading' WHERE id=?",(t['id'],))
                 batch.append(t); accounts.add(t['account'])
-                if len(batch)>=5: break
+                if len(batch)>=capacity: break
         threads=[threading.Thread(target=self._intensive_dispatch,args=(t,)) for t in batch]
         for thread in threads: thread.start()
         for thread in threads: thread.join()

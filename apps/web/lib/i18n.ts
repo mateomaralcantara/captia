@@ -60,7 +60,7 @@ const es = {
   },
   login: {
     title: "Iniciar sesión",
-    subtitle: "Acceso al panel de operaciones de CAPTIA OS",
+    subtitle: "Acceso al panel de operaciones de CAPTIA 6.0",
     password: "Contraseña",
     submit: "Entrar",
     invalid: "Correo o contraseña incorrectos.",
@@ -249,7 +249,7 @@ const en: Dictionary = {
   },
   login: {
     title: "Sign in",
-    subtitle: "Access the CAPTIA OS operations panel",
+    subtitle: "Access the CAPTIA 6.0 operations panel",
     password: "Password",
     submit: "Sign in",
     invalid: "Wrong email or password.",

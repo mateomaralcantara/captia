@@ -104,12 +104,16 @@ class ProductionWorkspace:
                                       stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 15
         try:
-            while not self.port_file.exists():
-                if self.child.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("Motor audiovisual no disponible")
-                heartbeat()
-                time.sleep(0.1)
-            self.origin = "http://127.0.0.1:" + self.port_file.read_text(encoding="ascii")
+            while True:
+                try:
+                    port = self.port_file.read_text(encoding="ascii")
+                    break
+                except (FileNotFoundError, PermissionError) as error:
+                    if self.child.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError("Motor audiovisual no disponible") from error
+                    heartbeat()
+                    time.sleep(0.1)
+            self.origin = "http://127.0.0.1:" + port
             _, state = self.request("/api/state", "GET", None)
             self.token = state["token"]
         except BaseException:

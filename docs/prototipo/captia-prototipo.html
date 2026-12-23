@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>CAPTIA Control · Prototipo</title>
+<title>CAPTIA 6.0 Control · Prototipo</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -624,7 +624,38 @@ const farmView = {
     </section>`;
   },
 };
-const allViews = { granja: farmView, ...views };
+// CAPTIA_PRIVATE_OPERATIONS_PATCH_V1 — BEGIN
+// Extensión de la consola original; no modifica el backend NestJS.
+const captiaLocalModules = [
+  ['media','Biblioteca multimedia','Importación, reproducción y archivos.'],
+  ['studio','Studio · Editor','Recortes y renderizado MP4 con FFmpeg.'],
+  ['clipper','Clipper','Segmentación por duración; IA semántica pendiente.'],
+  ['creator','Creator · Guiones','Guardar y organizar ideas y guiones.'],
+  ['publisher','Publisher · Publicaciones','Borradores, aprobación y YouTube opcional; otras redes manuales.'],
+  ['calendario','Scheduler · Calendario','Programación y cola local.'],
+  ['analytics','Analytics','Actividad y resultados locales; métricas remotas pendientes.'],
+  ['harness','Harness · Cola','Trabajos y eventos locales; agentes LLM pendientes.'],
+  ['granja','Android · Control local','Detectar dispositivos ADB y abrir scrcpy; no aprovisiona Android.']
+];
+const captiaLocalUrl = 'http://127.0.0.1:8766/';
+function captiaLocalCard(key, label, desc) {
+  return `<article class="dev"><h2>${esc(label)}</h2><p class="muted">${esc(desc)}</p><div class="actions"><a class="btn" href="${captiaLocalUrl}#${key}" target="_blank" rel="noopener noreferrer">Abrir módulo local ↗</a></div></article>`;
+}
+const captiaPrivateHome = {
+  label: 'Centro de operaciones', group: 'Operaciones privadas',
+  render() {
+    return head('CAPTIA 6.0 · Operaciones privadas','Producción, distribución y dispositivos propios. Sin ventas ni alquileres.') +
+      `<div class="notice" style="margin:0 0 18px">Inicia <code>tools/captia-local-v2/INICIAR-CAPTIA.ps1</code> para utilizar las herramientas locales. Las vistas originales de infraestructura siguen siendo demostrativas; los módulos nuevos abren el servicio real en otra pestaña. No comparten todavía la autenticación de NestJS.</div>`+
+      `<div class="grid-cards">${captiaLocalModules.map(([k,l,d])=>captiaLocalCard(k,l,d)).join('')}</div>`;
+  }
+};
+const captiaLocalViews = Object.fromEntries(captiaLocalModules.map(([key,label,desc]) => [
+  'operacion-'+key, {label, group:'Producción y automatización', render(){return head(label,desc)+captiaLocalCard(key,label,desc)+`<div class="notice">Servicio local: <code>127.0.0.1:8766</code>. Si no abre, inicia el motor con PowerShell. Las publicaciones externas requieren autorización y configuración.</div>`;}}
+]));
+// Conserva las definiciones originales; excluye únicamente las rutas comerciales del menú.
+const captiaInternalViews = Object.fromEntries(Object.entries(views).filter(([key])=>!['resumen','nube','clientes','suscripciones','facturacion'].includes(key)));
+const allViews = { resumen: captiaPrivateHome, ...captiaLocalViews, granja: farmView, ...captiaInternalViews };
+// CAPTIA_PRIVATE_OPERATIONS_PATCH_V1 — END
 document.addEventListener("click", (e) => {
   const u = e.target.closest("button[data-phone]");
   if (!u) return;
@@ -641,10 +672,10 @@ nav.innerHTML = Object.entries(allViews).map(([key, v]) => {
 }).join("");
 
 function show() {
-  const key = (location.hash || "#granja").slice(1);
-  const view = allViews[key] || allViews.granja;
+  const key = (location.hash || "#resumen").slice(1);
+  const view = allViews[key] || allViews.resumen;
   document.getElementById("view").innerHTML = view.render();
-  for (const a of nav.querySelectorAll("a")) a.classList.toggle("active", a.dataset.key === (allViews[key] ? key : "granja"));
+  for (const a of nav.querySelectorAll("a")) a.classList.toggle("active", a.dataset.key === (allViews[key] ? key : "resumen"));
   document.title = `${view.label} · CAPTIA Control · Prototipo`;
   document.getElementById("side").classList.remove("open");
   document.getElementById("menuBtn").setAttribute("aria-expanded", "false");

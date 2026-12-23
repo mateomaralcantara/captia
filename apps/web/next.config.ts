@@ -32,6 +32,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: workspaceRoot,
   outputFileTracingIncludes: {
     "/produccion/*": [
+      "../../tools/captia-local-v2/studio-{layers,music,speed,photos}.js",
       ...Object.values(productionModules).map(({ file }) => `../../tools/captia-local-v2/${file}`),
       ...Array.from(wabAssets, (file) => `../../tools/captia-local-v2/wireless-audio-bridge/${file}`),
     ],
@@ -54,6 +55,8 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: [
           { key: "Content-Security-Policy", value: contentSecurityPolicy() },
+          { key: "X-Captia-Version", value: "6.0" },
+          { key: "X-Captia-Revision", value: process.env.VERCEL_GIT_COMMIT_SHA || "unknown" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -62,12 +65,12 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/produccion/:module",
+        source: "/mobile/index.html",
         headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" }],
       },
       {
         source: "/produccion/recorder-pro",
-        headers: [{ key: "Content-Security-Policy", value: contentSecurityPolicy(true) }],
+        headers: [{ key: "Content-Security-Policy", value: contentSecurityPolicy(true) }, {key:'Permissions-Policy',value:'camera=(self), microphone=(self), geolocation=()'}],
       },
     ];
   },

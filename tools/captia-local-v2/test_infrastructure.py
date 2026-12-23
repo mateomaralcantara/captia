@@ -49,6 +49,22 @@ class InfrastructureTests(unittest.TestCase):
         activity.update({"session": session, "sequence": 4, "active": True})
         now[0] = 91
         self.assertEqual(activity.count(), 0)
+        self.assertEqual(activity.status()["unconfirmed"], 1)
+
+    def test_recording_requires_explicit_finalization_after_restart(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "recording-activity.json"
+            session = str(uuid.uuid4())
+            activity = RecordingActivity(path=path)
+            activity.update({"session": session, "sequence": 1, "active": True})
+            restarted = RecordingActivity(path=path)
+            self.assertEqual(restarted.status(), {"active": 0, "unconfirmed": 1, "unreadable": False})
+            self.assertFalse(restarted.update({"session": session, "sequence": 1, "active": False})["accepted"])
+            restarted.update({"session": session, "sequence": 2, "active": False})
+            self.assertEqual(RecordingActivity(path=path).status()["unconfirmed"], 0)
+            path.write_text("{", encoding="utf-8")
+            self.assertTrue(RecordingActivity(path=path).status()["unreadable"])
+
     def test_rejects_unlisted_commands_and_extra_parameters(self):
         request_id = str(uuid.uuid4())
         run = Mock()
@@ -84,3 +100,23 @@ class InfrastructureTests(unittest.TestCase):
         )
         self.assertNotEqual(child.returncode, 0)
         self.assertIn(b"CONNECT", child.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows")
+    def test_windows_library_lock_releases_after_exit(self):
+        command = [
+            sys.executable, "-B", "-c",
+            "from pathlib import Path; from captia_connect import lock_library; "
+            "import sys; lock_library(Path(sys.argv[1])); print('ready', flush=True); sys.stdin.read()",
+        ]
+        with TemporaryDirectory() as directory:
+            with subprocess.Popen([*command, directory], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as owner:
+                try:
+                    self.assertEqual(owner.stdout.readline().strip(), b"ready")
+                    duplicate = subprocess.run([*command, directory], input=b"", capture_output=True, timeout=10)
+                    self.assertNotEqual(duplicate.returncode, 0)
+                    self.assertIn(b"CONNECT", duplicate.stderr)
+                finally:
+                    owner.stdin.close()
+                    owner.wait(timeout=10)
+            replaced = subprocess.run([*command, directory], input=b"", capture_output=True, timeout=10)
+            self.assertEqual(replaced.returncode, 0, replaced.stderr)

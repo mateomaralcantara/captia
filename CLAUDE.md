@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guía para Claude Code y cualquier colaborador de CAPTIA OS.
+Guía para Claude Code y cualquier colaborador de CAPTIA 6.0.
 
 ## Reglas del proyecto
 

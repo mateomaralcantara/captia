@@ -303,9 +303,97 @@ test("producción conserva las interfaces originales sin exigir organización pa
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");
+      // Studio dock changes preview layout, never the recording canvas size.
+      const dockResult=await page.evaluate(()=>{
+        const before=[canvas.width,canvas.height];
+        document.getElementById("studioDock").click();
+        const dock=document.getElementById("cc-live"), panel=document.getElementById("studioSettings");
+        const fixed=getComputedStyle(dock).position==="fixed", moved=panel.contains(document.getElementById("recorderAudioMenu"));
+        document.getElementById("programExpand").click();
+        const expanded=dock.classList.contains("program-expanded");
+        document.getElementById("programExpand").click();document.getElementById("studioDock").click();
+        const restored=!panel.contains(document.getElementById("recorderAudioMenu"));
+        setScene("pip");
+        document.getElementById("camFrameX").value="90";document.getElementById("camFrameW").value="40";
+        document.getElementById("screenFrameW").value="60";
+        const cam=compositionRect("cam"), screen=compositionRect("screen");
+        const calls=[], original=drawSource;
+        try{drawSource=(...args)=>calls.push(args);draw();}finally{drawSource=original;}
+        const after=[canvas.width,canvas.height];
+        document.getElementById("frameReset").click();setScene("cam1");
+        return {before,after,fixed,moved,expanded,restored,cam,screen,calls};
+      });
+      assert.deepEqual(dockResult.before,dockResult.after);
+      assert.ok(dockResult.fixed&&dockResult.moved&&dockResult.expanded&&dockResult.restored);
+      assert.equal(dockResult.cam.x,60);assert.equal(dockResult.cam.w,40);
+      assert.equal(dockResult.screen.w,60);
+      assert.equal(dockResult.calls[0][0],"screen");assert.equal(dockResult.calls[1][0],"cam1");
+      assert.ok(Math.abs(dockResult.calls[1][3]-dockResult.before[0]*.4)<.01);
+      // Two independent workspaces; named scenes preserve their own visual state.
+      await page.locator("#projectName").fill("Hablando de IA");
+      await page.locator("#projectCreate").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      const projectA = await page.locator("#projectSelect").inputValue();
+      await page.locator("#recorderIdentity > summary").click();
+      await page.locator("#title").fill("Intro IA");
+      await page.locator("#productionWorkspace summary").filter({hasText:"Diseñador de escenas"}).click();
+      await page.locator("#projectSceneTitle").fill("Introducción IA");
+      await page.locator("#projectSceneAdd").click();
+      await page.locator("#projectSave").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      await page.locator("#projectName").fill("LibroSeller");
+      await page.locator("#title").fill("Editorial");
+      await page.locator("#projectCreate").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      const projectB = await page.locator("#projectSelect").inputValue();
+      assert.notEqual(projectA,projectB);
+      await page.locator("#projectSceneList").getByRole("button",{name:"Quitar",exact:true}).click();
+      await page.locator("#projectSave").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio guardado"}).waitFor();
+      await page.locator("#projectSelect").selectOption(projectA);
+      await page.locator("#projectLoad").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
+      assert.equal(await page.locator("#title").inputValue(),"Intro IA");
+      await page.locator("#projectSceneBar").getByRole("button",{name:"Introducción IA"}).click();
+      assert.equal(await page.locator("#sceneName").textContent(),"Introducción IA");
+      await page.locator("#projectSelect").selectOption(projectB);
+      await page.locator("#projectLoad").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
+      assert.equal(await page.locator("#title").inputValue(),"Editorial");
+      assert.equal(await page.locator("#projectSceneBar button").count(),0);
+      await page.locator("#projectSelect").selectOption(projectA);
+      await page.locator("#projectLoad").click();
+      await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
+      await page.locator("#recorderIdentity > summary").click();
+      // Categories begin folded. Core recording controls remain immediately accessible.
+      assert.equal(await page.locator("#canvas").isVisible(), true);
+      assert.equal(await page.locator("#start").isVisible(), true);
+      const categories = [
+        ["#recorderWireless", "#wabStart"], ["#recorderProfile", "#disk"],
+        ["#recorderGain", "#micgain"], ["#recorderImage", "#bright"],
+        ["#recorderScenes", "#scenes"], ["#recorderIdentity", "#title"],
+        ["#recorderMarkers", "#markers"], ["#recorderAudioMenu", "#proMasterDb"],
+        ["#recorderAdvancedMenu", "#cinemaAdvanced"], ["#recorderToolsMenu", "#cc-tools"],
+        ["#recorderCatalogMenu", "#cc-catalog"],
+      ];
+      for (const [category, child] of categories) {
+        const summary = page.locator(category + " > summary");
+        assert.equal(await page.locator(child).isVisible(), false, category);
+        await summary.click();
+        assert.equal(await page.locator(child).isVisible(), true, category);
+        await summary.click();
+        assert.equal(await page.locator(child).isVisible(), false, category);
+      }
+      // Deep links open nested details, including OBS and existing catalog destinations.
+      await page.locator('.recorder-jump a[href="#obsConnect"]').click();
+      assert.equal(await page.locator("#obsConnect").isVisible(), true);
+      await page.locator("#recorderAdvancedMenu > summary").click();
+      await page.locator('.recorder-jump a[href="#wabStudio"]').click();
+      assert.equal(await page.locator("#wabStart").isVisible(), true);
       await page.getByText("Selecciona una organización y completa la autenticación requerida.").waitFor();
       assert.equal(await page.getByLabel("Código local de Cinema Recorder").isVisible(), false);
       assert.equal(await page.locator("#wabStart").isDisabled(), true);
+      await page.locator("#recorderWireless > summary").click();
       await page.evaluate(() => {
         const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         const cameras = ["Integrada", "USB", "OBS Virtual Camera", "Capturadora"];
@@ -328,6 +416,24 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.evaluate(() => { window.probeInputs.denyAudio = false; });
       await page.getByRole("button", { name: "Detectar dispositivos" }).click();
       await page.getByText("4 cámaras y 4 entradas de audio identificadas por el navegador.").waitFor();
+      // Los menús de fuentes deben empezar plegados, pero no impedir el uso de sus controles.
+      const folds = [
+        ["Cámaras locales / USB", "#cam1select"],
+        ["Micrófono local / USB", "#micselect"],
+        ["Compartir pantalla", "#screen"],
+        ["Mezclador de audio · ajustes", "#mixMaster"],
+      ];
+      for (const [label, control] of folds) {
+        const summary = page.locator("summary").filter({ hasText: label });
+        assert.equal(await summary.count(), 1, label);
+        assert.equal(await page.locator(control).isVisible(), false, label);
+        await summary.click();
+        assert.equal(await page.locator(control).isVisible(), true, label);
+        await summary.click();
+        assert.equal(await page.locator(control).isVisible(), false, label);
+      }
+      await page.locator("summary").filter({ hasText: "Cámaras locales / USB" }).click();
+      await page.locator("summary").filter({ hasText: "Micrófono local / USB" }).click();
       await page.getByRole("combobox", { name: "Cámara 1", exact: true }).selectOption("cam-0");
       await page.getByRole("combobox", { name: "Cámara 2", exact: true }).selectOption("cam-1");
       await page.getByRole("combobox", { name: "Micrófono", exact: true }).selectOption("mic-2");
@@ -343,9 +449,202 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.waitForFunction(() => typeof nodes !== "undefined" && Boolean(nodes.mic));
       assert.deepEqual(await page.evaluate(() => window.probeInputs.requests.slice(-2).map(
         ({ video, audio }) => (video || audio).deviceId.exact)), ["cam-0", "mic-2"]);
+      // Plegar una fuente activa no debe apagarla ni impedir grabar.
+      await page.locator("summary").filter({ hasText: "Cámaras locales / USB" }).click();
+      await page.locator("summary").filter({ hasText: "Micrófono local / USB" }).click();
+      assert.equal(await page.locator("#cam1select").isVisible(), false);
+      assert.equal(await page.locator("#micselect").isVisible(), false);
+      assert.equal(await page.locator("#cam1select").inputValue(), "cam-0");
+      assert.equal(await page.locator("#micselect").inputValue(), "mic-2");
+      assert.equal(await page.evaluate(() => Boolean(streams.cam1?.getVideoTracks().some(t => t.readyState === "live") && nodes.mic)), true);
+      await page.locator('.recorder-jump a[href="#audioConsolePro"]').click();
+      const micPro = page.locator('[data-audio-key="mic"]');
+      assert.equal(await micPro.count(), 1);
+      await micPro.locator('[data-pro="mute"]').click();
+      assert.equal(await micPro.locator('[data-pro="mute"]').getAttribute("aria-pressed"), "true");
+      // Two deterministic audio sources in the real browser graph. No microphone hardware required.
+      await page.evaluate(() => {
+        window.proTestTones = [];
+        for (const [key, bin] of [["local-test-tone-a", 20], ["test-tone-b", 39]]) {
+          const oscillator = audio.createOscillator(), amplitude = audio.createGain();
+          const destination = audio.createMediaStreamDestination();
+          oscillator.frequency.value = bin * audio.sampleRate / mixAnalyser.fftSize;
+          amplitude.gain.value = .05;
+          oscillator.connect(amplitude).connect(destination);
+          streams[key] = destination.stream;
+          linkAudio(key, destination.stream);
+          nodes[key].recordGate.gain.value = 1;
+          oscillator.start();
+          window.proTestTones.push({key, oscillator, amplitude, destination});
+        }
+        mixAnalyser.smoothingTimeConstant = 0;
+      });
+      const toneA = page.locator('[data-audio-key="local-test-tone-a"]');
+      const toneB = page.locator('[data-audio-key="test-tone-b"]');
+      const levels = () => page.evaluate(() => {
+        const f = new Float32Array(mixAnalyser.frequencyBinCount);
+        mixAnalyser.getFloatFrequencyData(f);
+        return [f[20], f[39]];
+      });
+      await page.waitForFunction(() => {
+        const f = new Float32Array(mixAnalyser.frequencyBinCount);
+        mixAnalyser.getFloatFrequencyData(f);
+        return f[20] > -65 && f[39] > -65;
+      });
+      // Capture/restore profiles without changing the other connected source.
+      const profileResult=await page.evaluate(()=>{
+        const p=proChannels.get("local-test-tone-a"), initial=proCaptureProfile(p);
+        const n=p.eqInputs.length;
+        p.eqInputs[4].value="5";p.eqInputs[4].oninput();
+        p.qInputs[4].value="2";p.qInputs[4].oninput();
+        p.ui.deessOn.checked=true;p.ui.deessOn.onchange();
+        p.ui.profileName.value="E2E podcast";p.ui.profileSave.click();
+        p.eqInputs[4].value="0";p.eqInputs[4].oninput();
+        p.qInputs[4].value="1";p.qInputs[4].oninput();
+        p.ui.profileLoad.click();
+        const saved=[p.eqInputs[4].value,p.qInputs[4].value,p.deessOn];
+        proApplyProfile(p,{controls:{},eq:["1","2","3","4","5","6","7"]});
+        const legacy=p.eqInputs.map(x=>x.value);
+        proApplyProfile(p,initial);
+        localStorage.removeItem("captia-audio-profiles-v1");
+        return {n,saved,legacy};
+      });
+      assert.deepEqual(profileResult,{n:10,saved:["5","2",true],legacy:["1","0","2","3","4","0","5","6","0","7"]});
+      await page.evaluate(()=>{
+        const osc=audio.createOscillator(), amp=audio.createGain(), d=audio.createMediaStreamDestination();
+        osc.frequency.value=7000;amp.gain.value=.3;osc.connect(amp).connect(d);osc.start();
+        window.proDeessTone=osc;streams["test-deess"]=d.stream;linkAudio("test-deess",d.stream);
+        const p=proChannels.get("test-deess");p.ui.deessOn.checked=true;p.ui.deessOn.onchange();
+      });
+      await page.waitForFunction(()=>proChannels.get("test-deess").deessFilter.gain.value < -1);
+      await page.evaluate(()=>{window.proDeessTone.stop();disconnect("test-deess");});
+      await page.evaluate(()=>document.querySelector("#proSpectrum").open=true);
+      await page.waitForFunction(()=>[...document.querySelectorAll("#proSpectrum meter")].some(m=>m.value>-70));
+      await page.evaluate(()=>document.querySelector("#proSpectrum").open=false);
+      const both = await levels();
+      // Voice Shield really removes non-target sources from programme and gates the target by RMS.
+      await page.locator("#voiceShield > summary").click();
+      await page.locator("#voiceTarget").selectOption("local-test-tone-a");
+      await page.locator("#voiceOnly").check();
+      await page.waitForFunction(()=>proChannels.get("test-tone-b").program.gain.value<.01);
+      await page.waitForTimeout(250);
+      const voiceOnly = await levels();
+      assert.ok(voiceOnly[0]>both[0]-8 && voiceOnly[1]<both[1]-15);
+      await page.locator("#voiceThreshold").fill("-15");
+      await page.locator("#voiceGateOn").check();
+      await page.waitForFunction(()=>proChannels.get("local-test-tone-a").noiseGate.gain.value<.01);
+      await page.locator("#voiceThreshold").fill("-55");
+      await page.waitForFunction(()=>proChannels.get("local-test-tone-a").noiseGate.gain.value>.9);
+      await page.locator("#voiceGateOn").uncheck();
+      await page.locator("#voiceOnly").uncheck();
+      await page.locator("#voiceTarget").selectOption("mic");
+      await page.locator("#voiceShield > summary").click();
+      await page.waitForFunction(()=>proChannels.get("test-tone-b").program.gain.value>.9);
+      // Real browser DSP: a two-second 40 Hz tone must be attenuated by Voice Lab's high-pass.
+      const lowTone=Buffer.alloc(44+48000*2*2);
+      lowTone.write("RIFF",0);lowTone.writeUInt32LE(lowTone.length-8,4);lowTone.write("WAVEfmt ",8);
+      lowTone.writeUInt32LE(16,16);lowTone.writeUInt16LE(1,20);lowTone.writeUInt16LE(1,22);
+      lowTone.writeUInt32LE(48000,24);lowTone.writeUInt32LE(96000,28);lowTone.writeUInt16LE(2,32);lowTone.writeUInt16LE(16,34);
+      lowTone.write("data",36);lowTone.writeUInt32LE(lowTone.length-44,40);
+      for(let i=0;i<96000;i++) lowTone.writeInt16LE(Math.round(10000*Math.sin(2*Math.PI*40*i/48000)),44+i*2);
+      await page.locator("#voiceLab > summary").click();
+      await page.locator("#vlMix").setInputFiles({name:"tone.wav",mimeType:"audio/wav",buffer:lowTone});
+      await page.locator("#vlRun").click();
+      await page.locator("#vlResult").waitFor({state:"visible"});
+      const downloadPromise=page.waitForEvent("download");
+      await page.locator("#vlSave").click();
+      const saved=await readFile(await (await downloadPromise).path());
+      assert.equal(saved.toString("ascii",0,4),"RIFF");
+      assert.equal(saved.readUInt32LE(24),48000);
+      assert.equal(saved.length,lowTone.length);
+      let originalEnergy=0,cleanEnergy=0;
+      for(let i=48000;i<96000;i++){originalEnergy+=lowTone.readInt16LE(44+i*2)**2;cleanEnergy+=saved.readInt16LE(44+i*2)**2;}
+      assert.ok(cleanEnergy<originalEnergy*.2,"Voice Lab attenuates low-frequency energy");
+      await page.locator("#vlMastering > summary").click();
+      await page.locator("#vlNormalize").check();
+      await page.locator("#vlCeiling").selectOption("-6");
+      await page.locator("#vlRun").click();
+      await page.locator("#vlResult").waitFor({state:"visible"});
+      const masteredDownload=page.waitForEvent("download");
+      await page.locator("#vlSave").click();
+      const mastered=await readFile(await (await masteredDownload).path());
+      let masteredPeak=0,cleanPeak=0;
+      for(let i=44;i<mastered.length;i+=2){masteredPeak=Math.max(masteredPeak,Math.abs(mastered.readInt16LE(i)));cleanPeak=Math.max(cleanPeak,Math.abs(saved.readInt16LE(i)));}
+      assert.ok(masteredPeak<=16424 && masteredPeak>cleanPeak,"normalization respects ceiling and raises quiet input");
+
+      await page.locator("#voiceLab > summary").click();
+      await toneA.locator('[data-pro="solo"]').click();
+      await page.waitForFunction(() => proChannels.get("test-tone-b").program.gain.value < .01);
+      await page.waitForTimeout(250);
+      const isolated = await levels();
+      assert.ok(isolated[0] > both[0]-8 && isolated[1] < both[1]-15, JSON.stringify({both, isolated}));
+      assert.equal(await page.evaluate(() => nodes["test-tone-b"].recordGate.gain.value), 1);
+      await toneA.locator('[data-pro="solo"]').click();
+      await toneA.locator('[data-pro="mute"]').click();
+      await page.waitForFunction(() => proChannels.get("local-test-tone-a").program.gain.value < .01);
+      await page.waitForTimeout(250);
+      const mutedTone = await levels();
+      assert.ok(mutedTone[0] < both[0]-15 && mutedTone[1] > both[1]-8, JSON.stringify({both, mutedTone}));
+      await toneA.locator('[data-pro="mute"]').click();
+      await toneA.locator('summary').click();
+      await toneA.locator('[data-pro="preset"]').selectOption("podcast");
+      await page.waitForFunction(() => proChannels.get("local-test-tone-a").compOn && proChannels.get("local-test-tone-a").eqOn && proChannels.get("local-test-tone-a").highpass);
+      assert.equal(await toneA.locator('[data-pro="compOn"]').isChecked(), true);
+      await toneA.locator('[data-pro="preset"]').selectOption("flat");
+      await toneA.locator('[data-pro="fader"]').fill("-12");
+      await page.waitForFunction(() => Math.abs(proChannels.get("local-test-tone-a").fader.gain.value - Math.pow(10,-12/20)) < .01);
+      await page.waitForTimeout(200);
+      const attenuated = await levels();
+      assert.ok(attenuated[0] < both[0]-7 && attenuated[1] > both[1]-8, JSON.stringify({both, attenuated}));
+      // Audio local: WAV sintético, reproducción real y ducking sobre la ruta de música.
+      await toneA.locator('[data-pro="mute"]').click();
+      await toneB.locator('[data-pro="mute"]').click();
+      const sampleRate = await page.evaluate(() => audio.sampleRate);
+      const samples = sampleRate * 3;
+      const wave = Buffer.alloc(44 + samples * 2);
+      wave.write("RIFF"); wave.writeUInt32LE(wave.length-8,4); wave.write("WAVEfmt ",8);
+      wave.writeUInt32LE(16,16); wave.writeUInt16LE(1,20); wave.writeUInt16LE(1,22);
+      wave.writeUInt32LE(sampleRate,24); wave.writeUInt32LE(sampleRate*2,28);
+      wave.writeUInt16LE(2,32); wave.writeUInt16LE(16,34); wave.write("data",36); wave.writeUInt32LE(samples*2,40);
+      for(let i=0;i<samples;i++) wave.writeInt16LE(Math.round(3000*Math.sin(2*Math.PI*39*i/2048)),44+i*2);
+      await page.locator("summary").filter({hasText:"Música y efectos locales"}).click();
+      const musicBox = page.locator("#proAudioPlayers article").first();
+      await musicBox.locator('input[type="file"]').setInputFiles({name:"tono.wav",mimeType:"audio/wav",buffer:wave});
+      await musicBox.locator('[data-player="loop"]').check();
+      await musicBox.locator('[data-player="play"]').click();
+      await page.waitForFunction(() => {
+        const f = new Float32Array(mixAnalyser.frequencyBinCount);
+        mixAnalyser.getFloatFrequencyData(f);
+        return !proPlayers.get("pro-music").element?.paused && f[39] > -65;
+      });
+      await page.locator("#proDucking").check();
+      await toneA.locator('[data-pro="fader"]').fill("0");
+      await toneA.locator('[data-pro="mute"]').click();
+      await page.waitForFunction(() => proChannels.get("pro-music").duck.gain.value < .4);
+      await toneA.locator('[data-pro="mute"]').click();
+      await page.waitForFunction(() => proChannels.get("pro-music").duck.gain.value > .9);
+      await musicBox.locator('[data-player="remove"]').click();
+      assert.equal(await page.locator('[data-audio-key="pro-music"]').count(), 0);
+      await page.locator("#proDucking").uncheck();
+      await page.evaluate(() => {
+        for (const {key, oscillator, amplitude, destination} of window.proTestTones) {
+          oscillator.stop(); oscillator.disconnect(); amplitude.disconnect(); destination.disconnect(); disconnect(key);
+        }
+      });
+      assert.equal(await toneA.count(), 0);
+      assert.equal(await toneB.count(), 0);
+      await micPro.locator('[data-pro="mute"]').click();
+      assert.equal(await micPro.locator('[data-pro="mute"]').getAttribute("aria-pressed"), "false");
+      // Closing Audio PRO must not disconnect the microphone or alter the capture graph.
+      await page.locator("#recorderAudioMenu > summary").click();
+      assert.equal(await micPro.isVisible(), false);
+      assert.equal(await page.evaluate(() => Boolean(nodes.mic && streams.mic.active)), true);
+      await page.locator('.recorder-jump a[href="#profile"]').click();
       await page.locator("#disk").uncheck();
+      await page.locator("#recorderProfile > summary").click();
       await page.locator("#start").click();
       await page.waitForFunction(() => typeof rec !== "undefined" && rec?.state === "recording");
+      await page.locator("#projectSceneBar").getByRole("button",{name:"Introducción IA"}).click();
       await page.waitForTimeout(1100);
       await page.locator("#stop").click();
       await page.waitForFunction(() => typeof recorded !== "undefined" && recorded?.size > 0);
@@ -357,6 +656,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
   await page.goto(`${webUrl}/produccion/wab`);
   assert.equal(new URL(page.url()).hash, "#wabStudio");
   assert.equal(new URL(page.url()).pathname, "/produccion/recorder-pro");
+  await page.locator("#wabStart").waitFor({state:"visible"});
   await page.goto(`${webUrl}/equipos`);
   await page.getByRole("heading", { name: "Organización y membresía" }).waitFor();
   await page.close();

@@ -1,0 +1,75 @@
+CAPTIA WAB 3.0 — Informe de reparación
+3 de diciembre de 2026
+
+Hallazgos
+
+• El puerto habitual 8766 tenía dos procesos escuchando. La solicitud
+  /wab-assets/cinema-mixer.js devolvió HTTP 404. El HTML se podía abrir,
+  pero las funciones initAudio y linkAudio dependían de ese archivo.
+• En 8767 y 8768 había tres procesos escuchando. La consulta
+  http://127.0.0.1:8768/health devolvió HTTP 403. El arranque actualizado
+  de CAPTIA rechazó el puerto ocupado con WinError 10048.
+• La interfaz podía quedarse en «Buscando» si fallaba un script. Cuando
+  fallaba la señalización, mostraba «Reconectando» sin un control de reintento.
+
+Cambios
+
+• Cinema carga el mezclador, rtc.js y cinema-wab.js en ese orden. La página
+  identifica el script faltante y ofrece recargar. La entrada de micrófono
+  valida el mezclador antes de solicitar permisos.
+• Cinema verifica /health, autentica el operador y recupera los espacios
+  antes de habilitar «Vincular teléfono». El panel informa disponibilidad,
+  errores de conexión y conflictos entre pestañas. El reintento manual
+  adelanta la siguiente comprobación y la recuperación automática sigue activa.
+• CAPTIA y WAB solicitan puertos exclusivos en Windows. CAPTIA comprueba
+  el puerto antes de ejecutar la recuperación de tareas. Las rutas JavaScript
+  permiten identificar HTTP 404 y sirven el MIME correcto.
+• El micrófono local mantiene su propia ruta al bus maestro. Soltar las fuentes
+  locales conserva los canales WAB y una caída de WAB conserva la entrada local.
+• Se conservó el mezclador original y las pruebas se ejecutaron con archivos
+  y una base SQLite independientes de los datos de trabajo.
+
+Verificación
+
+• 6 pruebas de sesiones aprobadas. Se comprobó la caducidad del QR justo en
+  el límite de 86 400 segundos con reloj controlado, además de su persistencia
+  al reiniciar, la autorización, el límite de espacios y la revocación.
+• Chrome terminó el flujo completo con código 0 en 30766, 30767 y 30768.
+  Los tres JavaScript respondieron HTTP 200 con el MIME correcto en 127.0.0.1
+  y localhost. La ruta de prueba inexistente devolvió HTTP 404. Se verificó
+  CORS para GET y OPTIONS y se ejecutó el flujo de la interfaz en ambos hosts.
+• La prueba activó el micrófono local con WAB apagado y vinculó dos clientes
+  en Chrome al encender WAB. Se usó audio PCM determinista como entrada. Los
+  dos transportes WebRTC, el mezclador y MediaRecorder fueron reales.
+• Se grabó un MP4 con una pista de video, una pista de audio (RMS 0.1290)
+  y una pista ISO descargable. En modo solo audio, el micrófono local y las
+  dos fuentes WebRTC alimentaron simultáneamente la mezcla.
+• El QR conservó la misma imagen al recargar, volver a abrir Cinema, grabar
+  y reiniciar WAB. Durante la caída se deshabilitó la vinculación y se
+  conservó el QR vigente y el micrófono local. La prueba confirmó recuperación
+  y revocación sin excepciones JavaScript capturadas.
+• Evidencia local en .wab3-browser-ujbt0M, con el MP4 y registros de los
+  procesos. Pendiente la prueba en un teléfono físico con su certificado.
+
+Reproducción desde tools/captia-local-v2
+
+    python -B -m unittest discover -s wireless-audio-bridge -v
+    $env:WAB_TEST_CAPTIA_PORT = '30766'
+    $env:WAB_TEST_LAN_PORT = '30767'
+    $env:WAB_TEST_OPERATOR_PORT = '30768'
+    $env:WAB_TEST_CHROME_FLAGS = '--no-sandbox'
+    node wireless-audio-bridge/test_browser.mjs 10.0.0.176
+
+El último parámetro es la IPv4 privada del adaptador local. La prueba usa
+Chrome de escritorio, Node.js con WebSocket integrado y ffprobe. La bandera
+de Chrome se usó solo en el perfil aislado de la prueba.
+
+Activación en los puertos habituales
+
+Cerrar las instancias antiguas de CAPTIA y WAB una vez guardadas las tomas y
+finalizadas las tareas pendientes. Arrancar una instancia de cada servicio
+con INICIAR-CAPTIA.ps1 e INICIAR-WAB.ps1. Durante la reparación se dejaron
+intactos los procesos existentes. Verificar HTTP 200 en las tres rutas
+/wab-assets/ de 8766 y /health de 8768 antes de recargar Cinema Recorder.
+
+Respaldo previo en wab-backups/repair-20261203-115021.

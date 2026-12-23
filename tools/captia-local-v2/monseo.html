@@ -1,7 +1,19 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CAPTIA | MonSEO</title><style>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CAPTIA 6.0 | MonSEO</title><style>
 aside{position:sticky;top:68px;align-self:start;max-height:calc(100vh - 68px);overflow:auto}section details{padding:10px;border:1px solid var(--edge);border-radius:8px;margin:8px 0}section details form{margin-top:12px}section details summary{color:var(--a)}@media(max-width:760px){aside{position:static;max-height:none}}
 
 :root{color-scheme:dark;--bg:#08121c;--panel:#122334;--edge:#284254;--a:#48dec8;--muted:#9ab0c2}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#e4edf4;font:14px system-ui,sans-serif}header{position:sticky;top:0;z-index:2;background:#0c1b29;border-bottom:1px solid var(--edge);padding:16px 22px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}header b{color:var(--a);font-size:19px}a{color:var(--a)}header span{margin-left:auto;color:var(--muted)}.layout{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:90vh}aside{padding:15px;background:#0e1d2b;border-right:1px solid var(--edge)}aside details{border-bottom:1px solid var(--edge);padding:10px 0}summary{cursor:pointer;color:#c2d5e2;font-weight:650}aside button{display:block;width:100%;text-align:left;margin-top:6px;background:none;border:0}aside button.active{background:#215052;color:var(--a)}main{padding:24px;max-width:1500px;width:100%}h1{font-size:26px;margin:0 0 8px}h2{font-size:17px}p,.muted{color:var(--muted)}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:16px;margin-bottom:12px;min-width:0}.card strong{display:block;font-size:27px;color:var(--a);margin-top:6px}button,input,select,textarea{font:inherit;color:inherit;background:#0b1926;border:1px solid var(--edge);border-radius:7px;padding:9px}button{cursor:pointer}button.primary{background:#146354;border-color:#258e80}button.danger{background:#762c3a}button:disabled{opacity:.5;cursor:not-allowed}input,select,textarea{width:100%;margin:4px 0 10px}input[type=checkbox]{width:auto}label{display:block;color:var(--muted)}textarea{min-height:76px}form{max-width:850px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.entry{padding:12px 0;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}.entry:last-child{border-bottom:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#c6dbe8;max-height:400px;overflow:auto}.tag{font-size:12px;color:#d4bc87}.actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#notice{min-height:20px;color:#f3c47b;margin:8px 0}#view{min-width:0}details>div{margin-top:8px}.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.bar select{max-width:360px;margin:0}@media(max-width:760px){.layout{grid-template-columns:1fr}aside{border-right:0}main{padding:12px}header span{margin:0}}
+@media(max-width:760px){
+body>header{position:static!important}
+.layout>*{min-width:0}
+select,input,textarea,button{max-width:100%;min-width:0}
+aside button,form button{min-height:44px}
+section,header,.entry{overflow-wrap:anywhere}
+}
+
+.mi-bars{display:grid;gap:6px;margin:12px 0}
+.mi-line{display:grid;grid-template-columns:minmax(80px,1fr) minmax(50px,2fr) minmax(40px,1fr);align-items:center;gap:8px;font-size:.86rem}
+.mi-line meter{width:100%;min-width:0;height:16px}
+.mi-line span{overflow-wrap:anywhere}
 </style><!-- CAPTIA GLOBAL NAV STYLE 1.0 START -->
 <style id="captia-global-nav-css">
 :root { --captia-global-height: 46px; }
@@ -29,32 +41,250 @@ body > header {top:var(--captia-global-height) !important;}
 </style>
 <!-- CAPTIA GLOBAL NAV STYLE 1.0 END -->
 </head><body><!-- CAPTIA GLOBAL NAV 1.0 START -->
-<div id="captia-global-nav" role="navigation" aria-label="Modulos principales CAPTIA"><a href="/" target="_self">CAPTIA OS</a><a href="/monseo" target="_self" aria-current="page">MonSEO</a><a href="/recorder-pro" target="_self">Cinema Recorder</a><a href="/studio-pro" target="_self">Supra Studio</a><a href="/clipper-pro" target="_self">Clipper PRO</a><a href="/lab-pro" target="_self">Video &amp; Audio Lab</a><a href="/publisher-pro" target="_self">Publisher Harness</a><a href="/harness" target="_self">Harness Central</a></div>
+<div id="captia-global-nav" role="navigation" aria-label="Modulos principales CAPTIA"><a href="/" target="_self">CAPTIA 6.0</a><a href="/monseo" target="_self" aria-current="page">MonSEO</a><a href="/recorder-pro" target="_self">Cinema Recorder</a><a href="/studio-pro" target="_self">Supra Studio</a><a href="/clipper-pro" target="_self">Clipper PRO</a><a href="/lab-pro" target="_self">Video &amp; Audio Lab</a><a href="/publisher-pro" target="_self">Publisher Harness</a><a href="/harness" target="_self">Harness Central</a></div>
 
 <!-- CAPTIA GLOBAL NAV 1.0 END -->
-<header><b>MonSEO 0.2 / CAPTIA OS</b><a href="/">Centro de operaciones</a><a href="/publisher-pro">Publisher</a><span id="health">Conectando…</span></header><div class="layout"><aside id="nav"></aside><main><div class="bar"><label>Perfil estratégico</label><select id="channel"></select><button id="refresh">Actualizar</button></div><div id="notice" role="status"></div><div id="view"></div></main></div><script>
+<header><b>MonSEO 0.4 / CAPTIA 6.0</b><a href="/">Centro de operaciones</a><a href="/publisher-pro">Publisher</a><span id="health">Conectando…</span></header><div class="layout"><aside id="nav"></aside><main><div class="bar"><label>Perfil estratégico</label><select id="channel"></select><button id="refresh">Actualizar</button></div><div id="notice" role="status"></div><div id="view"></div></main></div><script>
 'use strict'; const $=x=>document.getElementById(x), el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n}; let S=null,T='',page='overview',busy=false; const groups=[['Command Center',[['overview','Dashboard'],['recommend','Recomendaciones']]],['Research Intelligence',[['sources','Fuentes y evidencias'],['opportunities','Radar editorial']]],['Channels & Audiences',[['channels','Perfiles estratégicos'],['metrics','Métricas propias']]],['Content Intelligence',[['tasks','Content Factory / tareas']]],['Production & Distribution',[['integrations','Integraciones CAPTIA']]],['Analytics & Learning',[['experiments','Experimentos'],['memory','Memoria por canal']]],['Agentic Architecture',[['agents','Observatorio / 150 perfiles'],['events','Trazas de ejecución']]],['Governance',[['governance','Permisos y emergencia']]]];
 groups[1][1].push(['researchlab','Laboratorio de investigación']);groups[2][1].push(['audiencelab','Audiencia y estrategia']);groups[3][1].push(['creativelab','SEO y creatividad']);groups[4][1].push(['productionlab','Planes de producción']);groups[5][1].push(['analyticslab','Analítica avanzada']);groups[6][1].push(['toolregistry','Registro de herramientas']);groups[7][1].push(['governancelab','Diagnóstico y cumplimiento']);
-const labGroups={researchlab:['trend_series','keywords','content_gap','community_questions','opportunity_board','evidence_check'],audiencelab:['audience_needs','channel_plan','conversion_review','community_drafts','collaboration_brief'],creativelab:['hook_review','idea_matrix','script_outline','platform_metadata','thumbnail_brief'],productionlab:['production_plan','clip_candidates','subtitle_srt','format_plan','calendar_plan','distribution_review'],analyticslab:['experiment_plan','retention_curve','revenue_scenario','metric_history','memory_search','executive_brief'],governancelab:['compliance_check','resource_check']};
-function say(s){$('notice').textContent=s}async function fetchJSON(url,opts){let r=await fetch(url,opts);let j=await r.json();if(!r.ok)throw Error(j.error||'HTTP '+r.status);return j}async function load(){try{let old=$('channel').value; if(!T)T=(await fetchJSON('/api/state')).token;S=await fetchJSON('/api/monseo/state');$('health').textContent=`V${S.version} · LOCAL · ${S.stopped?'PAUSADO':'OPERATIVO'} · ZERO PAID API`;let select=$('channel');select.replaceChildren(new Option('Seleccionar perfil',''));for(let c of S.channels)select.add(new Option(c.name,c.id));if(S.channels.some(c=>c.id===old))select.value=old;else if(S.channels.length)select.value=S.channels[0].id;render()}catch(e){$('health').textContent='Desconectado';say(e.message)}}async function post(action,d){if(busy)return;busy=true;try{let r=await fetchJSON('/api/monseo/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Captia-Token':T},body:JSON.stringify(d)});say('Operación registrada: '+(r.result.id||'OK'));await load()}catch(e){say(e.message)}finally{busy=false}}
+const labGroups={researchlab:['emerging','geography','trend_series','keywords','content_gap','community_questions','opportunity_board','evidence_check'],audiencelab:['audience_needs','channel_plan','conversion_review','community_drafts','collaboration_brief'],creativelab:['hook_review','idea_matrix','script_outline','platform_metadata','thumbnail_brief'],productionlab:['video_probe','production_plan','clip_candidates','subtitle_srt','format_plan','calendar_plan','distribution_review'],analyticslab:['campaign_summary','receipt_check','share_history','declines','experiment_history','experiment_plan','retention_curve','revenue_scenario','metric_history','memory_search','executive_brief'],governancelab:['compliance_check','resource_check']};
+function say(s){$('notice').textContent=s}async function fetchJSON(url,opts){let r=await fetch(url,opts);let j=await r.json();if(!r.ok)throw Error(j.error||'HTTP '+r.status);return j}async function load(){try{let old=$('channel').value; if(!T)T=(await fetchJSON('/api/state')).token;S=await fetchJSON('/api/monseo/state');$('health').textContent=`V${S.version} · LOCAL · ${S.stopped?'PAUSADO':S.health.healthy?'OPERATIVO':'REVISAR TRABAJADORES'} · ZERO PAID API`;let select=$('channel');select.replaceChildren(new Option('Seleccionar perfil',''));for(let c of S.channels)select.add(new Option(c.name,c.id));if(S.channels.some(c=>c.id===old))select.value=old;else if(S.channels.length)select.value=S.channels[0].id;render()}catch(e){$('health').textContent='Desconectado';say(e.message)}}async function post(action,d){if(busy)return;busy=true;try{let r=await fetchJSON('/api/monseo/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Captia-Token':T},body:JSON.stringify(d)});say('Operación registrada: '+(r.result.id||'OK'));await load()}catch(e){say(e.message)}finally{busy=false}}
+groups[0][1].push(['handoff','Transferir video'],['missions','Misiones'],['radar','Radar de tendencias'],['calendar','Calendario y distribución'],['results','Resultados por campaña'],['healthcheck','Diagnóstico y consumo']);
+const priorityField=['priority','Prioridad','select',[[1,'Normal'],[2,'Alta'],[0,'Baja']]];
 function nav(){for(let [name,pages] of groups){let d=el('details');d.open=name==='Command Center';d.append(el('summary',name));for(let [id,title] of pages){let b=el('button',title);b.dataset.page=id;b.onclick=()=>{page=id;render()};d.append(b)}$('nav').append(d)}}function section(title){let s=el('section');s.append(el('h2',title));$('view').append(s);return s}function rows(target,data,fn){if(!data.length){target.append(el('p','Sin datos registrados.'));return}for(let x of data){let a=el('div',undefined,'entry');fn(a,x);target.append(a)}}function add(a,t,c){a.append(el('div',t,c))}function btn(a,t,fn,cls){let b=el('button',t,cls);b.onclick=fn;a.append(b);return b}function link(a,t,href){let x=el('a',t);x.href=href;a.append(x,el('br'))}const ch=()=>$('channel').value, scope=k=>S[k].filter(x=>x.channel===ch());
-function form(s,action,fields,extra={}){let f=el('form');for(let field of fields){let [k,name,type,options]=field,l=el('label',name),n=el(type==='textarea'?'textarea':type==='select'?'select':'input');n.name=k;if(type==='select')for(let [v,t] of options)n.add(new Option(t,v));else if(type!=='textarea')n.type=type||'text';if(type==='number'){n.step='any';n.value=0}if(type==='checkbox')n.required=k!=='rights';else n.required=!['description'].includes(k);l.append(n);f.append(l)}let b=el('button','Guardar / ejecutar','primary');b.type='submit';f.append(b);f.onsubmit=e=>{e.preventDefault();let d={...extra};for(let n of f.elements){if(!n.name)continue;d[n.name]=n.type==='checkbox'?n.checked:n.type==='number'?Number(n.value):n.value}post(action,d)};s.append(f);return f}function need(){if(ch())return true;section('Primero crea o selecciona un perfil de canal.');return false}const metricOptions=[['views','Visualizaciones'],['watch_minutes','Minutos vistos'],['subscribers_net','Suscriptores netos'],['ctr_percent','CTR %'],['retention_percent','Retención %'],['comments','Comentarios'],['shares','Compartidos']];
+function form(s,action,fields,extra={}){let f=el('form');for(let field of fields){let [k,name,type,options]=field,l=el('label',name),n=el(type==='textarea'?'textarea':type==='select'?'select':'input');n.name=k;if(type==='select')for(let [v,t] of options)n.add(new Option(t,v));else if(type!=='textarea')n.type=type||'text';if(type==='number'){n.step='any';n.value=0}if(type==='checkbox')n.required=k!=='rights';else n.required=!['description'].includes(k);l.append(n);f.append(l)}let b=el('button','Guardar / ejecutar','primary');b.type='submit';f.append(b);f.onsubmit=e=>{e.preventDefault();let d={...extra};for(let n of f.elements){if(!n.name)continue;d[n.name]=n.type==='checkbox'?n.checked:n.type==='number'?Number(n.value):n.value}post(action,d)};s.append(f);return f}function need(){if(ch())return true;section('Primero crea o selecciona un perfil de canal.');return false}const metricOptions=[['reach','Alcance'],['conversions','Conversiones'],['views','Visualizaciones'],['watch_minutes','Minutos vistos'],['subscribers_net','Suscriptores netos'],['ctr_percent','CTR %'],['retention_percent','Retención %'],['comments','Comentarios'],['shares','Compartidos']];
 function taskForm(s,tool,fields){form(s,'enqueue',fields,{channel:ch(),tool,request_id:crypto.randomUUID()})}
 function render(){if(!S)return;document.querySelectorAll('aside button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$('view').replaceChildren();const title=groups.flatMap(g=>g[1]).find(p=>p[0]===page)[1];$('view').append(el('h1',title),el('p','Inteligencia estratégica · datos locales, sin estadísticas inventadas.'));let s;
+if(page==='intelligence_center'){miRender();return}
 if(page==='overview'){let c=el('div',undefined,'cards');for(let [k,v] of [['Perfiles',S.counts.channels],['Cuentas Publisher',S.publisher.available?S.publisher.accounts.length:'No disponible'],['Oportunidades',S.counts.opportunities],['Cola MonSEO',S.task_counts.queued||0],['En ejecución',S.task_counts.running||0],['Terminadas',S.task_counts.done||0],['Perfiles agénticos',S.agents.length],['Herramientas ejecutables',Object.keys(S.tools).length],['Medios CAPTIA',S.media_count??'No disponible']]){let x=el('div',undefined,'card');x.append(el('div',k,'muted'),el('strong',v));c.append(x)}$('view').append(c);s=section('Siguiente acción recomendada');add(s,!S.counts.channels?'Crea un perfil estratégico.':!S.counts.sources?'Registra una fuente autorizada.':!S.counts.opportunities?'Registra una oportunidad basada en esa fuente.':'Ejecuta el flujo editorial desde Content Factory.');add(s,'Métricas y oportunidades proceden de entradas manuales, no de rastreo automático.','muted')}
-else if(page==='channels'){s=section('Crear perfil estratégico independiente');form(s,'channel',[['name','Nombre'],['platform','Plataforma','select',[['youtube','YouTube'],['facebook','Facebook'],['instagram','Instagram'],['tiktok','TikTok'],['other','Otra']]],['niche','Nicho'],['language','Idioma'],['goal','Objetivo','textarea']]);s=section('Perfiles registrados');rows(s,S.channels,(a,x)=>{add(a,x.name+' · '+x.platform);add(a,x.niche+' / '+x.language+' — '+x.goal,'muted')})}
-else if(page==='integrations'){s=section('Publisher Harness · solo lectura');add(s,S.publisher.available?'Respuesta del motor existente recibida.':'No disponible');rows(s,S.publisher.accounts,(a,x)=>add(a,x.name+' · '+x.platform+' · '+(x.enabled?'habilitada (no verifica OAuth)':'deshabilitada')));add(s,JSON.stringify(S.publisher.task_counts));s=section('Accesos a módulos CAPTIA');for(let [t,u] of [['Clipper PRO','/clipper-pro'],['Supra Studio','/studio-pro'],['Cinema Recording','/recorder-pro'],['Publisher Harness','/publisher-pro'],['Video & Audio Lab','/lab-pro']])link(s,t,u);add(s,'Accesos, no orquestación automática. No se leen credenciales ni se crean publicaciones.','muted')}
-else if(page==='agents'){s=section('Registro de 30 familias · 150 perfiles');add(s,'Los perfiles sin herramienta asignada son propuestos, no agentes activos.');for(let f of S.families){let d=el('details');d.append(el('summary',f.id+' · '+f.name));for(let a of S.agents.filter(a=>a.family===f.id))add(d,a.name+' — '+(a.tools.length?'Herramientas: '+a.tools.join(', '):'Propuesto'),'entry');s.append(d)}}
+else if(page==='channels'){s=section('Crear perfil estratégico independiente');form(s,'channel',[['name','Nombre'],['platform','Plataforma','select',[['youtube','YouTube'],['facebook','Facebook'],['instagram','Instagram'],['tiktok','TikTok'],['press','Periódico digital'],['other','Otra']]],['niche','Nicho'],['language','Idioma'],['goal','Objetivo','textarea']]);s=section('Perfiles registrados');rows(s,S.channels,(a,x)=>{add(a,x.name+' · '+x.platform);add(a,x.niche+' / '+x.language+' — '+x.goal,'muted')})}
+else if(page==='integrations'){s=section('Publisher Harness · solo lectura');add(s,S.publisher.available?'Respuesta del motor existente recibida.':'No disponible');rows(s,S.publisher.accounts,(a,x)=>add(a,x.name+' · '+x.platform+' · '+(x.enabled?'habilitada (no verifica OAuth)':'deshabilitada')));add(s,JSON.stringify(S.publisher.task_counts));s=section('Últimas verificaciones guardadas por Publisher');rows(s,S.publisher.receipts||[],(a,x)=>{add(a,x.platform+' · '+x.account_name+' · '+x.status);a.append(el('pre',JSON.stringify(x,null,2)))});s=section('Accesos a módulos CAPTIA');for(let [t,u] of [['Clipper PRO','/clipper-pro'],['Supra Studio','/studio-pro'],['Cinema Recording','/recorder-pro'],['Publisher Harness','/publisher-pro'],['Video & Audio Lab','/lab-pro']])link(s,t,u);add(s,'Accesos, no orquestación automática. No se leen credenciales ni se crean publicaciones.','muted')}
+else if(page==='agents'){s=section('Registro de 30 familias · 150 perfiles');if(ch()){
+ add(s,'Extracción léxica por perfil. Usa texto autorizado sin secretos. Las coincidencias requieren revisión.');
+ taskForm(s,'viralcine',[['shot','ViralCine · plano JSON 1.0','textarea'],['authorized','Tengo autorización','checkbox']]);
+ form(s,'enqueue',[['tool','Perfil y criterio','select',S.agents.map(a=>['audit_'+a.id,a.name+' · '+S.tools['audit_'+a.id][1]])],['text','Evidencia','textarea']],{channel:ch(),request_id:crypto.randomUUID()});
+ }for(let f of S.families){let d=el('details');d.append(el('summary',f.id+' · '+f.name));for(let a of S.agents.filter(a=>a.family===f.id))add(d,a.name+' — '+(a.tools.length?'Herramientas: '+a.tools.join(', '):'Propuesto'),'entry');s.append(d)}}
 else if(page==='events'){s=section('Eventos persistentes (últimos 200)');rows(s,S.events,(a,x)=>{add(a,x.at+' · '+x.action);add(a,x.detail+' · '+(x.task||'sistema'),'muted')})}
-else if(page==='governance'){s=section('Controles de ejecución');add(s,'Modo LOCAL FIRST · ZERO PAID API · 1 tarea concurrente · máximo nivel 2');add(s,'Sin escritura externa, sin dispositivos, sin operaciones de engagement.');btn(s,S.stopped?'Reanudar MonSEO':'MONSEO EMERGENCY STOP',()=>{if(confirm(S.stopped?'¿Reanudar la cola?':'¿Detener nuevas tareas de MonSEO?'))post('stop',{enabled:!S.stopped})},'danger');add(s,'No detiene CAPTIA Publisher ni mata una llamada Ollama en curso. Los resultados que terminen en pausa pasan a revisión.','muted')}
+else if(page==='governance'){s=section('Controles de ejecución');add(s,'Modo LOCAL FIRST · ZERO PAID API · '+S.policy.concurrency+' tareas simultáneas como máximo · máximo nivel 2');add(s,'Sin escritura externa, sin dispositivos, sin operaciones de engagement.');btn(s,S.stopped?'Reanudar MonSEO':'MONSEO EMERGENCY STOP',()=>{if(confirm(S.stopped?'¿Reanudar la cola?':'¿Detener nuevas tareas de MonSEO?'))post('stop',{enabled:!S.stopped})},'danger');add(s,'No detiene CAPTIA Publisher ni mata una llamada Ollama en curso. Los resultados que terminen en pausa pasan a revisión.','muted')}
 else if(page==='toolregistry'){s=section('Registro de capacidades ejecutables');add(s,'Herramientas locales deterministas o borrador Qwen3. No se garantiza viralidad.');for(let [id,v] of Object.entries(S.tools)){let row=el('div',undefined,'entry');add(row,id+' · '+v[1]);add(row,'Perfil '+v[0]+' · '+(S.tool_specs?.[id]?.description||'Herramienta del núcleo inicial'),'muted');s.append(row)}}
-else if(page in labGroups){if(!need())return;s=section('Herramientas operativas · '+title);add(s,'Datos propios o autorizados, sin información personal ni secretos. Los resultados son borradores internos; no se publican.');for(let id of labGroups[page]){let v=S.tool_specs[id],d=el('details');d.append(el('summary',v.name),el('p',v.description));let fields=v.fields.map(([k,t,kind])=>[k,t,kind==='opportunity'||kind==='metric'?'select':kind,kind==='opportunity'?scope('opportunities').map(o=>[o.id,o.topic]):kind==='metric'?metricOptions:undefined]);fields.push(['authorized','Confirmo uso autorizado y ausencia de secretos o datos personales','checkbox']);taskForm(d,id,fields);s.append(d)}s=section('Resultados del laboratorio');rows(s,scope('tasks').filter(x=>labGroups[page].includes(x.tool)),(a,x)=>{add(a,S.tool_specs[x.tool].name+' · '+x.status);if(x.error)add(a,x.error,'tag');if(x.output){let d=el('details'),o=JSON.parse(x.output);d.append(el('summary','Resultado'),el('pre',JSON.stringify(o,null,2)));a.append(d);btn(a,'Descargar '+(o.srt?'SRT':'JSON'),()=>{let url=URL.createObjectURL(new Blob([o.srt||JSON.stringify(o,null,2)],{type:'text/plain;charset=utf-8'}));let l=el('a');l.href=url;l.download=x.tool+'-'+x.id+(o.srt?'.srt':'.json');l.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})}if(x.status==='queued')btn(a,'Cancelar',()=>post('cancel',{id:x.id}));if(['error','review'].includes(x.status)&&x.attempt<3)btn(a,'Reintentar',()=>post('retry',{id:x.id}));if(x.status==='done'){let rev=S.approvals.find(r=>r.task===x.id);if(rev)add(a,'Revisión: '+rev.decision,'tag');btn(a,'Aprobar borrador',()=>post('review',{id:x.id,decision:'approved',note:'Revisión editorial'}));btn(a,'Rechazar',()=>post('review',{id:x.id,decision:'rejected',note:'Revisión editorial'}))}})}
+else if(page in labGroups){if(!need())return;s=section('Herramientas operativas · '+title);add(s,'Datos propios o autorizados, sin información personal ni secretos. Los resultados son borradores internos; no se publican.');for(let id of labGroups[page]){let v=S.tool_specs[id],d=el('details');d.append(el('summary',v.name),el('p',v.description));let fields=v.fields.map(([k,t,kind])=>[k,t,kind==='opportunity'||kind==='metric'||kind==='media'?'select':kind,kind==='opportunity'?scope('opportunities').map(o=>[o.id,o.topic]):kind==='metric'?metricOptions:kind==='media'?S.videos.map(x=>[x.id,x.name]):undefined]);fields.push(['authorized','Confirmo uso autorizado y ausencia de secretos o datos personales','checkbox']);taskForm(d,id,fields);s.append(d)}s=section('Resultados del laboratorio');rows(s,scope('tasks').filter(x=>labGroups[page].includes(x.tool)),(a,x)=>{add(a,S.tool_specs[x.tool].name+' · '+x.status);if(x.error)add(a,x.error,'tag');if(x.output){let d=el('details'),o=JSON.parse(x.output);d.append(el('summary','Resultado'),el('pre',JSON.stringify(o,null,2)));a.append(d);btn(a,'Descargar '+(o.srt?'SRT':'JSON'),()=>{let url=URL.createObjectURL(new Blob([o.srt||JSON.stringify(o,null,2)],{type:'text/plain;charset=utf-8'}));let l=el('a');l.href=url;l.download=x.tool+'-'+x.id+(o.srt?'.srt':'.json');l.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})}if(x.status==='queued')btn(a,'Cancelar',()=>post('cancel',{id:x.id}));if(['error','review'].includes(x.status)&&x.attempt<3)btn(a,'Reintentar',()=>post('retry',{id:x.id}));if(x.status==='done'){let rev=S.approvals.find(r=>r.task===x.id);if(rev)add(a,'Revisión: '+rev.decision,'tag');btn(a,'Aprobar borrador',()=>post('review',{id:x.id,decision:'approved',note:'Revisión editorial'}));btn(a,'Rechazar',()=>post('review',{id:x.id,decision:'rejected',note:'Revisión editorial'}))}})}
+else if(page==='handoff'){
+ s=section('Biblioteca audiovisual · abrir en el editor');
+ add(s,'Cada enlace selecciona el video en el destino. El render y la publicación requieren acciones independientes.');
+ rows(s,S.videos||[],(a,x)=>{
+ add(a,x.name+' · '+x.width+' × '+x.height+' · '+(x.recorder?'Cinema Recorder':x.studio_project?'Supra Studio':x.kind));
+ let id=encodeURIComponent(x.id);
+ link(a,'Supra Studio','/studio-pro?media='+id);
+ if(x.kind==='original')link(a,'Clipper PRO','/clipper-pro?source='+id);
+ link(a,'Video & Audio Lab','/lab-pro?source='+id);
+ })
+}
+else if(page==='healthcheck'){
+ s=section('Motor local · actualizar para consultar');
+ add(s,'Último pulso UTC · '+(S.health.heartbeat||'Sin pulso'));
+ add(s,'Último error del ciclo · '+(S.health.last_error||'Ninguno registrado'));
+ add(s,'Base SQLite · '+S.health.bytes+' bytes');
+ add(s,'Tokens de salida informados por Ollama · '+(S.health.ollama_tokens??'Sin datos'));
+ add(s,'APIs de pago deshabilitadas · '+S.policy.concurrency+' trabajadores como máximo');
+ rows(s,Object.entries(S.task_counts),(a,[k,v])=>add(a,k+' · '+v))
+}
 else if(!need())return;
+else if(page==='radar'){
+ s=section('Google Trends · RSS manual o cada hora');
+ add(s,'Solo se envía el código de país. Una consulta por país y hasta tres en total cada cinco minutos.');
+ form(s,'watch',[['geo','Configurar país cada hora o escribir OFF para desactivar']],{channel:ch()});
+ rows(s,scope('watches'),(a,x)=>add(a,x.geo+' · Próxima consulta desde '+new Date(x.due*1000).toLocaleString()));
+ taskForm(s,'radar',[['geo','País de dos letras, por ejemplo DO']]);
+ rows(s,scope('tasks').filter(t=>t.tool==='radar'),(a,x)=>{add(a,x.status+' · '+x.created);if(x.error)add(a,x.error);if(x.output){let r=JSON.parse(x.output);add(a,r.url);if(r.comparison?.only_first)add(a,'Nuevos frente a la captura anterior · '+r.comparison.only_first.join(', '));for(let item of r.tendencias)add(a,item.tema+' · '+item.fecha)}})
+}
+else if(page==='missions'){
+ s=section('Priorizar oportunidad → preparar brief → revisar título y evidencia');
+ form(s,'mission',[['opportunity','Oportunidad','select',scope('opportunities').map(x=>[x.id,x.topic])],priorityField,['mode','Avance','select',[['supervised','Aprobación entre pasos'],['local','Automático local']]]],{channel:ch()});
+ add(s,'Revisa los resultados en Content Factory. Cancelar un paso pendiente cancela sus sucesores.');
+ rows(s,scope('steps'),(a,x)=>{add(a,x.mission.slice(0,8)+' · '+x.tool+' · '+x.status);add(a,'Prioridad '+x.priority+(x.supervised?' · Supervisada':' · Local'));if(x.status==='queued')btn(a,'Cancelar desde aquí',()=>post('cancel',{id:x.task}))})
+}
+else if(page==='calendar'){
+ s=section('Reservas internas · sin publicación');
+ add(s,'Hasta cuatro por día UTC y perfil. Requiere aprobación editorial.');
+ let pieces=scope('tasks').filter(x=>['brief','local_draft','platform_metadata','script_outline'].includes(x.tool)&&S.approvals.some(r=>r.task===x.id&&r.decision==='approved'));
+ form(s,'reserve',[['task','Pieza','select',pieces.map(x=>[x.id,x.tool+' · '+x.created])],['campaign','Campaña'],['slot','Fecha y hora UTC','datetime-local'],priorityField],{channel:ch()});
+ rows(s,scope('calendar'),(a,x)=>{add(a,x.slot+' UTC · '+x.campaign+' · '+x.decision+' · prioridad '+x.priority);btn(a,'Liberar reserva',()=>post('release',{channel:ch(),id:x.id}))})
+}
+else if(page==='results'){
+ s=section('Verificar disponibilidad pública en YouTube');
+ add(s,'Consulta oEmbed por ID y compara el nombre visible. No comprueba titularidad ni publica.');
+ taskForm(s,'verify_video',[['video','ID del video'],['author','Nombre público del canal'],['authorized','Consulta autorizada','checkbox']]);
+ s=section('Importar informe diario autorizado');
+ add(s,'Lista JSON con date (AAAA-MM-DD) y valores numéricos de views, reach, ctr_percent, retention_percent, conversions, shares o subscribers_net.');
+ form(s,'report',[['reservation','Campaña y pieza','select',scope('calendar').map(x=>[x.id,x.campaign+' · '+x.slot])],['origin','Procedencia'],['report','Lista JSON','textarea'],['authorized','Tengo autorización','checkbox']],{channel:ch()});
+ s=section('Comparación con la observación anterior de la misma pieza');
+ rows(s,scope('insights'),(a,x)=>{add(a,x.day+' · '+x.platform+' · '+x.campaign+' · '+x.task.slice(0,8));add(a,x.metric+' · '+x.value+' · anterior '+(x.previous??'Sin datos'));add(a,x.origin,'muted');if(x.alert)add(a,x.alert,'tag')})
+}
 else if(page==='sources'){s=section('Registrar evidencia autorizada');form(s,'source',[['title','Título'],['url','URL pública sin parámetros','url'],['notes','Evidencia o resumen verificable','textarea'],['authorized','Confirmo que puedo utilizar esta evidencia','checkbox']],{channel:ch()});s=section('Fuentes del canal');rows(s,scope('sources'),(a,x)=>{add(a,x.title);add(a,x.url,'muted');add(a,x.notes);add(a,'Registrada manualmente; no verificada','tag')})}
 else if(page==='opportunities'){s=section('Nueva oportunidad');form(s,'opportunity',[['source','Fuente','select',scope('sources').map(x=>[x.id,x.title])],['topic','Tema'],...['relevance','urgency','feasibility','confidence'].map((k,i)=>[k,['Relevancia 0–10','Urgencia 0–10','Viabilidad 0–10','Confianza 0–10'][i],'number'])],{channel:ch()});s=section('Radar de oportunidades');rows(s,scope('opportunities'),(a,x)=>{add(a,x.topic);add(a,'Entradas manuales: relevancia '+x.relevance+' · confianza '+x.confidence,'muted')})}
 else if(page==='tasks'||page==='recommend'){s=section('Ejecutar herramientas locales');let ops=scope('opportunities').map(x=>[x.id,x.topic]);for(let [tool,title] of [['workflow','Flujo editorial: ranking → brief → SEO'],['rank','Ranking transparente'],['brief','Crear brief'],['local_draft','Borrador Qwen3 local (opcional)']]){let d=el('details');d.append(el('summary',title));taskForm(d,tool,[['opportunity','Oportunidad','select',ops]]);s.append(d)}let d=el('details');d.append(el('summary','Revisar metadatos'));taskForm(d,'seo',[['title','Título'],['description','Descripción','textarea']]);s.append(d);s=section('Cola y resultados del canal');rows(s,scope('tasks'),(a,x)=>{add(a,x.tool+' · '+x.status);add(a,x.created,'muted');if(x.error)add(a,x.error,'tag');if(x.output){let d=el('details');d.append(el('summary','Ver resultado'),el('pre',JSON.stringify(JSON.parse(x.output),null,2)));a.append(d)}let b=el('div',undefined,'actions');if(x.status==='queued')btn(b,'Cancelar',()=>post('cancel',{id:x.id}));if(['error','review'].includes(x.status)&&x.attempt<3)btn(b,'Reintentar',()=>post('retry',{id:x.id}));if(x.status==='done'){let rev=S.approvals.find(r=>r.task===x.id);if(rev)add(a,'Revisión: '+rev.decision,'tag');for(let [v,t] of [['approved','Aprobar borrador'],['rejected','Rechazar borrador']])btn(b,t,()=>post('review',{id:x.id,decision:v,note:prompt('Nota editorial')||'Revisión editorial'}))}a.append(b)})}
 else if(page==='metrics'){s=section('Registrar métricas propias autorizadas');form(s,'metric',[['metric','Métrica','select',metricOptions],['period','Fecha / periodo comparable','date'],['value','Valor','number'],['origin','Procedencia'],['authorized','Datos propios y uso permitido','checkbox']],{channel:ch()});s=section('Comparar últimos dos registros');taskForm(s,'metrics',[['metric','Métrica','select',metricOptions]]);s=section('Datos registrados');rows(s,scope('metrics'),(a,x)=>{add(a,x.metric+' · '+x.period+' · '+x.value);add(a,x.origin,'muted')});add(s,'Resultados en Content Factory. Comparación descriptiva, no predicción.','muted')}
 else if(page==='experiments'){s=section('Diseño y registro experimental');form(s,'experiment',[['hypothesis','Hipótesis','textarea'],['metric','Métrica comparable'],['baseline','Valor control','number'],['variant','Valor variante','number'],['n_a','Muestra control','number'],['n_b','Muestra variante','number'],['period','Periodo']],{channel:ch()});s=section('Evaluar descriptivamente');taskForm(s,'experiment',[['experiment','Experimento','select',scope('experiments').map(x=>[x.id,x.hypothesis])]]);add(s,'No declara ganadores ni causalidad; resultados en Content Factory.','muted');rows(s,scope('experiments'),(a,x)=>add(a,x.hypothesis+' · '+x.period))}
 else if(page==='memory'){s=section('Añadir conocimiento por canal');form(s,'memory',[['kind','Tipo','select',['operativa','episódica','semántica','editorial','canal','experimentos','políticas','estratégica'].map(x=>[x,x])],['body','Contenido','textarea'],['no_secrets','Confirmo que no contiene secretos','checkbox']],{channel:ch()});s=section('Memoria persistente');rows(s,scope('memory'),(a,x)=>{add(a,x.kind+' · '+x.created,'muted');a.append(el('pre',x.body))})}}
+/* MONSEO INTELLIGENCE CENTER V1 START */
+groups[0][1].push(['intelligence_center','Intelligence Center']);
+const mi={metrics:[],trends:[],metricKey:'',trendKey:'',video:null};
+const miSchemas={
+ metrics:['platform','account','date','views','likes','comments','shares','followers','impressions','clicks','watch_minutes','retention_percent','source'],
+ trends:['topic','date','region','source','unit','value']
+};
+function miCsv(text){
+ const rows=[];let row=[],v='',quoted=false,closed=false;
+ text=text.replace(/^\uFEFF/,'');
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(quoted){if(c==='"'){if(text[i+1]==='"'){v+='"';i++}else{quoted=false;closed=true}}else v+=c;continue}
+  if(c===','||c==='\n'||c==='\r'){row.push(v);v='';closed=false;if(c!==','){if(row.some(x=>x!==''))rows.push(row);row=[];if(c==='\r'&&text[i+1]==='\n')i++}continue}
+  if(closed)throw Error('CSV: carácter tras comillas de cierre');
+  if(c==='"'){if(v)throw Error('CSV: comillas inesperadas');quoted=true}else v+=c
+ }
+ if(quoted)throw Error('CSV: comillas sin cerrar');
+ row.push(v);if(row.some(x=>x!==''))rows.push(row);
+ const keys=rows.shift()||[];if(new Set(keys).size!==keys.length)throw Error('Cabeceras repetidas');
+ return rows.map(r=>{if(r.length!==keys.length)throw Error('CSV: número de columnas incorrecto');return Object.fromEntries(keys.map((k,i)=>[k,r[i]]))})
+}
+function miText(v,k,max=180){if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Campo inválido: '+k);return v.trim()}
+function miDate(v){v=miText(v,'date',10);if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw Error('Fecha inválida: '+v);return v}
+function miNum(v,k,optional=true,max=1e12){
+ if(v===null||v===undefined||v===''){if(optional)return null;throw Error('Falta '+k)}
+ if(typeof v!=='number'&&(typeof v!=='string'||!/^\d+(\.\d+)?$/.test(v.trim())))throw Error('Número inválido: '+k);
+ const x=Number(v);if(!Number.isFinite(x)||x<0||x>max)throw Error('Fuera de rango: '+k);
+ if(['views','likes','comments','shares','followers','impressions','clicks'].includes(k)&&!Number.isInteger(x))throw Error('Se requiere entero: '+k);return x;
+}
+function miParse(kind,text,json){
+ const data=json?JSON.parse(text.replace(/^\uFEFF/,'')):miCsv(text);
+ if(!Array.isArray(data)||!data.length||data.length>10000)throw Error('Se requieren 1–10.000 filas');
+ const expected=miSchemas[kind],seen=new Set();
+ return data.map(r=>{
+  if(!r||Array.isArray(r)||typeof r!=='object'||Object.keys(r).sort().join('|')!==[...expected].sort().join('|'))throw Error('Columnas inválidas. Usa la plantilla.');
+  let o={};let key;
+  if(kind==='metrics'){
+   for(let k of ['platform','account','source'])o[k]=miText(r[k],k);
+   o.platform=o.platform.toLowerCase();if(!['youtube','facebook','instagram','tiktok','press','other'].includes(o.platform))throw Error('Plataforma no admitida');
+   o.date=miDate(r.date);
+   for(let k of expected.slice(3,-1))o[k]=miNum(r[k],k,true,k==='retention_percent'?100:1e12);
+   if(expected.slice(3,-1).every(k=>o[k]===null))throw Error('Fila sin métricas');
+   key=JSON.stringify([o.platform,o.account,o.date]);
+  }else{
+   for(let k of ['topic','region','source','unit'])o[k]=miText(r[k],k);
+   o.date=miDate(r.date);o.value=miNum(r.value,'value',false);
+   key=JSON.stringify([o.topic,o.region,o.source,o.unit,o.date]);
+  }
+  if(seen.has(key))throw Error('Fila duplicada en una misma serie y fecha');seen.add(key);return o
+ })
+}
+function miMetricKey(r){return JSON.stringify([r.platform,r.account,r.source])}
+function miTrendKey(r){return JSON.stringify([r.topic,r.region,r.source,r.unit])}
+function miSummarize(rows){
+ rows=[...rows].sort((a,b)=>a.date.localeCompare(b.date));
+ const total=k=>rows.length&&rows.every(r=>r[k]!==null)?rows.reduce((a,r)=>a+r[k],0):null;
+ const views=total('views'), impressions=total('impressions'),clicks=total('clicks'),likes=total('likes'),comments=total('comments'),shares=total('shares');
+ return {days:rows.length,from:rows[0]?.date||null,to:rows.at(-1)?.date||null,views,likes,comments,shares,watch_minutes:total('watch_minutes'),followers:rows.at(-1)?.followers??null,ctr:impressions>0&&clicks!==null?100*clicks/impressions:null,engagement_views:views>0&&[likes,comments,shares].every(v=>v!==null)?100*(likes+comments+shares)/views:null,latest_retention:rows.at(-1)?.retention_percent??null};
+}
+function miTrendSummary(rows){
+ rows=[...rows].sort((a,b)=>a.date.localeCompare(b.date));const first=rows[0], last=rows.at(-1);
+ return {first:first?.value??null,last:last?.value??null,from:first?.date??null,to:last?.date??null,change:rows.length>1&&first.value>0?100*(last.value-first.value)/first.value:null,count:rows.length};
+}
+function miFmt(v,s=''){return v===null||v===undefined?'No disponible':Number(v).toLocaleString('es-DO',{maximumFractionDigits:2})+s}
+function miDownload(name,data,type='application/json'){
+ const u=URL.createObjectURL(new Blob([data],{type})),a=el('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);
+}
+function miLabel(parent,title,node){const l=el('label',title);l.append(node);parent.append(l);return node}
+function miButton(parent,title,fn){const b=el('button',title,'primary');b.type='button';b.onclick=fn;parent.append(b);return b}
+function miGo(parent,title,id){miButton(parent,title,()=>{page=id;render();const heading=document.querySelector('#view h1');if(heading){heading.tabIndex=-1;heading.focus()}})}
+function miImport(s,kind){
+ const file=el('input');file.type='file';file.accept='.csv,.json';miLabel(s,'Importar '+(kind==='metrics'?'métricas diarias':'series de tendencias')+' (CSV o JSON)',file);
+ let msg=el('p','','muted');msg.setAttribute('role','status');s.append(msg);
+ file.onchange=async()=>{try{
+  const f=file.files[0];if(!f)return;if(f.size>2*1024*1024)throw Error('Máximo 2 MiB');
+  const parsed=miParse(kind,await f.text(),f.name.toLowerCase().endsWith('.json'));
+  mi[kind]=parsed;mi[kind==='metrics'?'metricKey':'trendKey']='';if(page==='intelligence_center')render();say(parsed.length+' filas importadas, procedencia declarada por el usuario');
+ }catch(e){msg.textContent=e.message}finally{file.value=''}};
+ miButton(s,'Descargar plantilla CSV',()=>miDownload('monseo-'+kind+'.csv',miSchemas[kind].join(',')+'\n','text/csv;charset=utf-8'));
+}
+function miCards(s,items){const wrap=el('div',undefined,'cards');for(let [name,val] of items){const c=el('div',undefined,'card');c.append(el('div',name,'muted'),el('strong',val));wrap.append(c)}s.append(wrap)}
+function miSelect(s,kind,keyFn,label){
+ const selected=kind==='metrics'?'metricKey':'trendKey',keyList=[...new Set(mi[kind].map(keyFn))].sort();
+ const combo=el('select');for(const k of keyList)combo.add(new Option(JSON.parse(k).join(' · '),k));
+ if(!keyList.includes(mi[selected]))mi[selected]=keyList[0]||'';
+ combo.value=mi[selected];miLabel(s,label,combo);combo.onchange=()=>{mi[selected]=combo.value;render()};
+ return mi[kind].filter(r=>keyFn(r)===mi[selected]).sort((a,b)=>a.date.localeCompare(b.date))
+}
+function miBars(s,rows,k){
+ const visible=rows.filter(r=>r[k]!==null).slice(-30);if(!visible.length)return;
+ const peak=Math.max(1,...visible.map(r=>r[k]));const list=el('div',undefined,'mi-bars');
+ for(const r of visible){const line=el('div',undefined,'mi-line');line.append(el('span',r.date));const meter=el('meter');meter.min=0;meter.max=peak;meter.value=r[k];meter.setAttribute('aria-label',r.date+' '+k);line.append(meter,el('span',miFmt(r[k])));list.append(line)}s.append(list)
+}
+/* MONSEO PUBLIC URL V1 */
+let muLast=null,muInput='';
+function muRender(){
+ const s=section('Analizar URL pública · video o canal');
+ add(s,'YouTube: enlaces de video, Shorts, @usuario o canal. Facebook, Instagram, TikTok y X se reconocen, pero aún requieren sus conectores. No se publicará contenido.','muted');
+ const input=el('input');input.type='url';input.placeholder='https://www.youtube.com/@canal';input.value=muInput;
+ const label=el('label','URL del canal o video');label.append(input);s.append(label);
+ const result=el('div');result.setAttribute('role','status');result.setAttribute('aria-live','polite');
+ const b=btn(s,'Analizar URL',async()=>{
+  if(!input.value.trim()){result.textContent='Introduce una URL.';return}
+  muInput=input.value.trim();b.disabled=true;muLast=null;result.textContent='Consultando fuente pública…';
+  try{
+    const r=await fetchJSON('/api/monseo/public_url',{method:'POST',headers:{'Content-Type':'application/json','X-Captia-Token':T},body:JSON.stringify({url:muInput})});
+    muLast=r.result;muShow(result,muLast);
+  }catch(e){result.textContent=e.message}finally{b.disabled=false}
+ },'primary');
+ s.append(result);if(muLast)muShow(result,muLast);
+}
+function muShow(a,d){
+ a.replaceChildren();add(a,d.platform+' · '+(d.source||'Sin conector disponible'),'tag');
+ if(d.note)add(a,d.note);if(d.title)add(a,d.title+' · '+(d.channel||''));
+ const fmt=x=>x===null||x===undefined?'No disponible':typeof x==='number'?x.toLocaleString('es-DO'):String(x);
+ const list=(heading,item,fields)=>{const block=el('div',undefined,'entry');block.append(el('strong',heading));for(const [k,name] of fields)add(block,name+': '+fmt(item[k]));a.append(block)};
+ if(d.video)list(d.video.title,d.video,[['channel','Canal'],['published','Publicado'],['views','Vistas'],['likes','Me gusta'],['comments','Comentarios'],['duration_iso','Duración ISO']]);
+ if(d.channel&&typeof d.channel==='object')list(d.channel.title,d.channel,[['subscribers','Suscriptores'],['views','Vistas acumuladas del canal'],['video_count','Videos']]);
+ if(d.videos){
+  add(a,'Muestra reciente: '+d.sample_size+' videos, ordenada por vistas acumuladas');
+  for(const v of d.videos)list(v.title,v,[['published','Publicado'],['views','Vistas'],['likes','Me gusta'],['comments','Comentarios'],['id','ID']]);
+ }
+ add(a,'Observado: '+d.observed_at+' · '+d.private_metrics,'muted');
+}
+
+function miRender(){
+ muRender();
+ let s=section('Canales y redes sociales');add(s,'Datos importados, no verificados por API. Usa incrementos diarios, no acumulados de vida; seguidores = foto del día. No se suman porcentajes ni cuentas. La sesión mantiene los datos en memoria hasta recargar.','muted');miImport(s,'metrics');
+ if(mi.metrics.length){
+  const rows=miSelect(s,'metrics',miMetricKey,'Plataforma, cuenta y fuente');const a=miSummarize(rows);
+  add(s,a.days+' días con datos · '+a.from+' a '+a.to+' (puede haber días ausentes)','muted');
+  miCards(s,[['Visualizaciones',miFmt(a.views)],['Seguidores último día',miFmt(a.followers)],['CTR',miFmt(a.ctr,'%')],['Interacciones/vistas',miFmt(a.engagement_views,'%')],['Minutos vistos',miFmt(a.watch_minutes)],['Retención último día',miFmt(a.latest_retention,'%')]]);
+  miBars(s,rows,'views');
+  if(a.ctr!==null)add(s,'Revisar CTR frente al histórico de esta misma cuenta y formato; no se usan umbrales universales.');
+  if(a.views!==null&&a.engagement_views!==null)add(s,'Comparar interacción y alcance con la siguiente pieza similar; no implica causalidad.');
+  miButton(s,'Exportar informe de esta cuenta',()=>miDownload('monseo-canal.json',JSON.stringify({provenance:'user_import_unverified',scope:JSON.parse(mi.metricKey),summary:a,rows},null,2)));
+ }else add(s,'Sin métricas importadas.');
+ miGo(s,'Métricas ya registradas en MonSEO','metrics');
+ s=section('Radar de tendencias');add(s,'Importa observaciones de una fuente autorizada. Solo comparamos la misma fuente, término, región y unidad; no es una búsqueda en directo.','muted');miImport(s,'trends');
+ if(mi.trends.length){
+  const rows=miSelect(s,'trends',miTrendKey,'Serie de investigación');const a=miTrendSummary(rows);
+  miCards(s,[['Primera observación',miFmt(a.first)],['Última observación',miFmt(a.last)],['Variación',miFmt(a.change,'%')],['Observaciones',String(a.count)]]);
+  add(s,(a.from||'')+' a '+(a.to||'')+' · '+(a.change===null?'Sin base comparable':a.change>0?'Crecimiento observado':a.change<0?'Descenso observado':'Sin cambio observado')+'; no es predicción.');
+  miBars(s,rows,'value');miButton(s,'Exportar informe de tendencia',()=>miDownload('monseo-tendencia.json',JSON.stringify({provenance:'user_import_unverified',scope:JSON.parse(mi.trendKey),summary:a,rows},null,2)));
+ }else add(s,'Sin tendencias importadas.');
+ miGo(s,'Abrir Radar de tendencias existente','radar');miGo(s,'Laboratorio de investigación','researchlab');
+ s=section('Video Intelligence · archivo local');add(s,'El navegador mide duración y dimensiones. No sube el video, no accede a la URL publicada y no estima viralidad sin datos.','muted');
+ const f=el('input');f.type='file';f.accept='video/*';miLabel(s,'Selecciona un video',f);
+ const report=el('pre',mi.video?JSON.stringify(mi.video,null,2):'Sin video seleccionado');report.setAttribute('role','status');s.append(report);
+ f.onchange=()=>{const file=f.files[0];if(!file)return;const v=el('video'),u=URL.createObjectURL(file);v.preload='metadata';let finished=false;
+ const end=()=>{if(finished)return;finished=true;clearTimeout(timer);v.removeAttribute('src');v.load();URL.revokeObjectURL(u)};
+ const timer=setTimeout(()=>{report.textContent='Tiempo agotado leyendo el archivo';end()},15000);
+ v.onloadedmetadata=()=>{mi.video={name:file.name,bytes:file.size,width:v.videoWidth,height:v.videoHeight,duration_seconds:Number.isFinite(v.duration)?v.duration:null,aspect:v.videoWidth&&v.videoHeight?v.videoWidth/v.videoHeight:null,source:'browser_local_metadata'};report.textContent=JSON.stringify(mi.video,null,2);end()};
+ v.onerror=()=>{report.textContent='Formato no compatible con este navegador';end()};v.src=u};
+ miButton(s,'Exportar ficha de video',()=>{if(!mi.video){say('Selecciona un video primero');return}miDownload('monseo-video.json',JSON.stringify(mi.video,null,2))});
+ miGo(s,'SEO y creatividad','creativelab');miGo(s,'Audiencia y estrategia','audiencelab');miGo(s,'Analítica avanzada','analyticslab');miGo(s,'Experimentos','experiments');
+ s=section('Datos de esta sesión');miButton(s,'Limpiar datos importados',()=>{mi.metrics=[];mi.trends=[];mi.metricKey='';mi.trendKey='';mi.video=null;render();say('Datos de esta sesión eliminados')});
+}
+/* MONSEO INTELLIGENCE CENTER V1 END */
+
 nav();$('refresh').onclick=load;$('channel').onchange=render;load();
 </script></body></html>

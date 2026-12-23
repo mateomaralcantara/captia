@@ -1,11 +1,12 @@
 """CAPTIA local operations. Python 3.10+, no mandatory pip dependencies."""
 import json, os, shutil, subprocess, threading, time, uuid, secrets, mimetypes, re
 import hashlib
+from functools import wraps
+import hashlib
 import socket
 from datetime import datetime, timezone
 from recording_activity import RecordingActivity
 
-RECORDING_ACTIVITY = RecordingActivity()
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlsplit, unquote
@@ -18,14 +19,30 @@ from clip_agent_contracts import STAGES as CLIP_AGENT_STAGES
 import captia_recorder as REC
 import captia_wab as WAB
 import captia_lab as LAB
+import captia_voice_lab as VOICE_LAB
 from captia_publisher import Publisher
 from captia_studio import Studio
 from captia_link import LinkCapture
 
 ROOT=Path(__file__).resolve().parent
+revision_file = ROOT / '.installed-revision'
+REVISION = revision_file.read_text(encoding='ascii').strip() if revision_file.is_file() else None
+if __name__ == '__main__':
+    import sys
+    if os.environ.get('CAPTIA_PORT','8766') == '8767':
+        raise SystemExit('8767 reservado para MonSEO candidato')
+    sys.path.insert(0, str(ROOT))
+    pins=json.loads((ROOT/'monseo_stable.lock').read_text('utf8'))
+    if set(pins) != set(('captia_monseo.py', 'monseo-agents.json', 'monseo.html', 'monseo_backup.py', 'monseo_ops.py', 'monseo_research.py', 'monseo_tools.py', 'monseo_public_url.py')):
+        raise SystemExit('MonSEO: manifiesto incompleto')
+    for filename, expected in pins.items():
+        source=(ROOT/filename).read_bytes().replace(b'\r\n',b'\n')
+        if hashlib.sha256(source).hexdigest()!=expected:
+            raise SystemExit('MonSEO estable modificado: '+filename)
 DATA=Path(os.environ.get('CAPTIA_DATA',str(ROOT/'data'))).resolve()
 MEDIA=DATA/'media'; OUT=DATA/'exports'; CREDS=DATA/'credentials'
 for p in (MEDIA,OUT,CREDS): p.mkdir(parents=True,exist_ok=True)
+RECORDING_ACTIVITY = RecordingActivity(path=DATA/'recording-activity.json')
 DB=DATA/'state.json'; LOCK=threading.RLock(); POOL=ThreadPoolExecutor(max_workers=1)
 TOKEN=secrets.token_urlsafe(32); PORT=int(os.environ.get('CAPTIA_PORT','8766'))
 HOST=f'127.0.0.1:{PORT}'
@@ -343,6 +360,19 @@ STUDIO=Studio(CB.BASE, STATE, LOCK, save, add, update, lookup, media_path, probe
 # CAPTIA-MONSEO-0.1.0
 import captia_monseo as MONSEO
 
+def track_requests(method):
+    @wraps(method)
+    def tracked(self, *args, **kwargs):
+        with self.server.activity_lock:
+            self.server.active_requests += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            with self.server.activity_lock:
+                self.server.active_requests -= 1
+    return tracked
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,status,obj):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -359,8 +389,17 @@ class Handler(BaseHTTPRequestHandler):
         p=urlsplit(self.path).path
         if MONSEO.route(self,p,False,DATA,ROOT,PUBLISHER.state,lambda: STATE['media'],CB.ENGINE_LOCK): return
         try:
+            if p=='/api/voice-lab/status': return self.reply(200,VOICE_LAB.status(DATA))
             if p in ('/','/captia-prototipo.html'):
                 b=(ROOT/'captia-prototipo.html').read_bytes().replace(b'</header>',b'<a href="/monseo" style="color:#45e3cb;font-weight:700">MonSEO</a></header>',1).replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+            elif p=='/api/clipper-pro/upload':
+                self.reply(200,{'sha256':True})
+            elif p=='/api/health':
+                health={'service': 'CAPTIA LOCAL', 'ffmpeg': bool(FFMPEG and FFPROBE),
+                        'version': '6.0', 'revision': REVISION}
+                if urlsplit(self.path).query=='monseo=1':
+                    health['monseo']=MONSEO._ENGINE.health() if MONSEO._ENGINE else {'healthy':False}
+                self.reply(200,health)
             elif p=='/api/clipper-pro/upload':
                 self.reply(200,{'sha256':True})
             elif p=='/lab-pro':
@@ -405,8 +444,17 @@ class Handler(BaseHTTPRequestHandler):
             elif p=='/api/clip-library/agents':
                 self.reply(200, {'version': '4.0', 'stages': CLIP_AGENT_STAGES,
                                  'execution': 'contract', 'max_parallel_media_tasks': 1})
+            elif p.startswith('/studio-speed/'):
+                path=STUDIO.speed_cache.path(p.split('/')[-1])
+                if not path.is_file(): return self.reply(404,{'error':'Vista no disponible'})
+                self.send_media(path,path.stat().st_size,'video/mp4' if path.suffix=='.mp4' else 'audio/wav')
+            elif p.startswith('/studio-asset/'):
+                asset=lookup('studio_assets',p.split('/')[-1])
+                if not asset: return self.reply(404,{'error':'Recurso no encontrado'})
+                path=STUDIO.asset_path(asset,preview=urlsplit(self.path).query=='preview')
+                self.send_media(path,path.stat().st_size,mimetypes.guess_type(path.name)[0] or 'application/octet-stream',asset['name'] if urlsplit(self.path).query=='download=1' else None)
             elif p=='/studio-pro':
-                b=(ROOT/'studio-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+                b=(ROOT/'studio-pro.html').read_bytes().replace(b'/*STUDIO_LAYERS*/',(ROOT/'studio-layers.js').read_bytes().replace(b'/*EXPORT_FILTERS*/false',b'true')+b'\n'+(ROOT/'studio-music.js').read_bytes()+b'\n'+(ROOT/'studio-speed.js').read_bytes()+b'\n'+(ROOT/'studio-photos.js').read_bytes()).replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/publisher-pro':
                 b=(ROOT/'publisher-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
             elif p=='/api/publisher': self.reply(200,PUBLISHER.state())
@@ -414,11 +462,27 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     clipper = sum(j['status'] in ('queued', 'running') for j in STATE['clipper_jobs'])
                     render = sum(j['status'] in ('queued', 'rendering') for j in STATE['jobs'])
+                    render += sum(j['status'] in ('queued', 'rendering') for j in STATE['studio_jobs'])
+                    render += sum(j['status'] in ('queued', 'running') for j in STATE['lab_jobs'])
+                    captures = sum(j['status'] in ('capturing', 'stopping') for j in STATE['link_jobs'])
+                    legacy_posts = sum(p['status'] in ('scheduled', 'running') for p in STATE['posts'])
                 with PUBLISHER.conn() as db:
                     publisher = db.execute("select count(*) from tasks where status in ('scheduled','uploading')").fetchone()[0]
                     publisher += db.execute("select count(*) from campaigns where status in ('queued','preparing')").fetchone()[0]
-                self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher,
-                                 'recorderReported': RECORDING_ACTIVITY.count()})
+                    campaign_counts = dict(db.execute("select status, count(*) from campaigns group by status"))
+                    review = db.execute("select count(*) from tasks where status = 'review'").fetchone()[0]
+                recorder = RECORDING_ACTIVITY.status()
+                with self.server.activity_lock:
+                    requests = self.server.active_requests
+                self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher + legacy_posts,
+                                 'recorderReported': recorder['active'], 'recorderUnconfirmed': recorder['unconfirmed'],
+                                 'recorderLedgerUnreadable': recorder['unreadable'], 'linkCaptures': captures,
+                                 'activeRequests': requests,
+                                 'campaigns': {'approved': campaign_counts.get('approved', 0),
+                                               'draft': campaign_counts.get('draft', 0),
+                                               'paused': campaign_counts.get('paused', 0),
+                                               'tasksInReview': review,
+                                               'harnessActive': HARNESS.active_campaigns()}})
             elif p=='/api/social-hub/accounts': self.reply(200,{'accounts':PUBLISHER.social_accounts()})
             elif p=='/clipper-pro':
                 b=(ROOT/'clipper-pro.html').read_bytes().replace(b'</header>',b'<a href="/recorder-pro" style="color:#45e3cb;font-weight:700">CINEMA RECORDER</a></header>',1).replace(b'</header>',b'<a href="/studio-pro" style="color:#45e3cb;font-weight:700">SUPRA STUDIO</a></header>',1).replace(b'</header>',b'<a href="/lab-pro" style="color:#45e3cb;font-weight:700">VIDEO &amp; AUDIO LAB</a></header>',1); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -430,12 +494,15 @@ class Handler(BaseHTTPRequestHandler):
                 m=lookup('media',p.split('/')[-1]);
                 if not m: return self.reply(404,{'error':'No encontrado'})
                 path=media_path(m)
+                if urlsplit(self.path).query=='proxy' and m.get('studio_proxy'):
+                    path=STUDIO.asset_path({'file':m['id']+'.proxy.mp4'})
                 if not path.is_file(): return self.reply(404,{'error':'Archivo no encontrado'})
                 download = m['name'] if urlsplit(self.path).query == 'download=1' else None
                 self.send_media(path, path.stat().st_size, mimetypes.guess_type(path.name)[0] or 'application/octet-stream', download)
             else: self.reply(404,{'error':'Ruta no encontrada'})
         except (BrokenPipeError,ConnectionResetError): pass
         except Exception as e: self.reply(400,{'error':str(e)})
+    @track_requests
     def send_media(self, path, size, content_type, download=None):
         a,b=0,size-1; status=200
         if self.headers.get('Range'):
@@ -455,15 +522,20 @@ class Handler(BaseHTTPRequestHandler):
                 chunk=f.read(min(1024*256,remaining));
                 if not chunk: break
                 self.wfile.write(chunk); remaining-=len(chunk)
+    @track_requests
     def do_POST(self):
         if not self.valid(True): return
         p=urlsplit(self.path).path
         if MONSEO.route(self,p,True,DATA,ROOT,PUBLISHER.state,lambda: STATE['media'],CB.ENGINE_LOCK): return
         try:
+            if p=='/api/voice-lab/extract': return VOICE_LAB.handle_extract(self,DATA)
             if p=='/api/wab/start':
                 result=WAB.start()
             elif p=='/api/recorder/import':
                 result=REC.ingest(self,CB.BASE,FFMPEG,FFPROBE,probe,add,uid,now,unquote(self.headers.get('X-Filename','grabacion.webm')),int(self.headers.get('Content-Length','0')))
+            elif p=='/api/studio/music-upload':
+                result=STUDIO.music.upload(self.rfile,Path(unquote(self.headers.get('X-Filename',''))).name,
+                    int(self.headers.get('Content-Length','0')),json.loads(unquote(self.headers.get('X-Music','{}'))))
             elif p=='/api/studio/asset':
                 result=STUDIO.upload(self,Path(unquote(self.headers.get('X-Filename','asset'))).name,int(self.headers.get('Content-Length','0')))
             elif p=='/api/clipper-pro/branding':
@@ -568,6 +640,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply(400,{'error':str(e)})
 
 class CaptiaHTTPServer(ThreadingHTTPServer):
+    def __init__(self, *args, **kwargs):
+        self.activity_lock = threading.Lock()
+        self.active_requests = 0
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         if os.name == 'nt':
             self.allow_reuse_address = False
@@ -598,7 +675,7 @@ def serve_captia(server):
     LINKS.recover(); save(); PUBLISHER.recover(); HARNESS=Harness(DATA); HARNESS.start(); threading.Thread(target=worker,daemon=True).start()
     try: MONSEO.get_engine(DATA,ROOT,PUBLISHER.state,lambda: STATE['media'],CB.ENGINE_LOCK)
     except Exception as exc: print('MonSEO no disponible:',type(exc).__name__,flush=True)
-    print(f'CAPTIA OS: http://{HOST}/  | Datos: {DATA}',flush=True)
+    print(f'CAPTIA 6.0: http://{HOST}/  | Datos: {DATA}',flush=True)
     server.serve_forever()
 
 
