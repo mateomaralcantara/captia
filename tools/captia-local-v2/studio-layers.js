@@ -1,4 +1,3 @@
-const roles={main:'V1',video:'V2',image:'Imágenes',overlay:'Superposición',title:'Texto',subtitle:'Subtítulos',ad:'Publicidad',original:'Original',music:'Música',voice:'Narración',sfx:'Efectos'}
 const visuals=['video','image','overlay','title','subtitle','ad']
 const sounds=['original','music','voice','sfx']
 const flags=k=>P.tracks?.[k]||{}
