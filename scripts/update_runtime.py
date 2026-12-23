@@ -85,6 +85,8 @@ def copy_verified(source, dest):
 
 
 def install(files, source, target, folder, restart, rollback):
+    def candidate(rel):
+        return folder/'revision.txt' if rel == REL/'.installed-revision' else source/rel
     previous = folder/'previous'
     manifest = {}
     for rel in files:
@@ -97,14 +99,14 @@ def install(files, source, target, folder, restart, rollback):
     changed = []
     try:
         for rel in files:
-            copy_verified(source/rel, target/rel)
+            copy_verified(candidate(rel), target/rel)
             changed.append(rel)
         restart()
     except BaseException:
         def revert():
             for rel in reversed(changed):
                 if manifest[str(rel)] is None:
-                    check(snapshots.checksum(target/rel)==snapshots.checksum(source/rel),'Archivo cambiado')
+                    check(snapshots.checksum(target/rel)==snapshots.checksum(candidate(rel)),'Archivo cambiado')
                     (target/rel).unlink()
                 else:
                     copy_verified(previous/rel, target/rel)
@@ -128,6 +130,9 @@ def main():
         check('data' not in p.parts and not (ROOT/p).is_symlink(), 'Ruta protegida')
         if not (LIVE/p).exists() or (LIVE/p).read_bytes().replace(b'\r\n',b'\n')!=(ROOT/p).read_bytes().replace(b'\r\n',b'\n'):
             files.append(p)
+    marker = REL/'.installed-revision'
+    if not (LIVE/marker).is_file() or (LIVE/marker).read_text().strip() != revision:
+        files.append(marker)
     if not files:
         wait_ready(True)
         return
@@ -146,6 +151,7 @@ def main():
             FLAG.unlink()
             released = True
             wait_ready(True)
+            check(json.loads(get('/api/health')).get('revision') == revision, 'Revision incorrecta')
             before = json.loads((folder/'restored/state.json').read_bytes())
             after = json.loads(get('/api/state'))
             for key in ('media','studio_assets','studio_projects'):

@@ -19,3 +19,7 @@ apps/web/next-env.d.ts
 /tools/captia-local-v2/data/
 __pycache__/
 *.pyc
+/*.bundle
+/validation-local.log
+/audit-local.json
+/tools/captia-local-v2/.installed-revision

@@ -25,6 +25,8 @@ from captia_studio import Studio
 from captia_link import LinkCapture
 
 ROOT=Path(__file__).resolve().parent
+revision_file = ROOT / '.installed-revision'
+REVISION = revision_file.read_text(encoding='ascii').strip() if revision_file.is_file() else None
 if __name__ == '__main__':
     import sys
     if os.environ.get('CAPTIA_PORT','8766') == '8767':
@@ -393,7 +395,8 @@ class Handler(BaseHTTPRequestHandler):
             elif p=='/api/clipper-pro/upload':
                 self.reply(200,{'sha256':True})
             elif p=='/api/health':
-                health={'service': 'CAPTIA LOCAL', 'ffmpeg': bool(FFMPEG and FFPROBE)}
+                health={'service': 'CAPTIA LOCAL', 'ffmpeg': bool(FFMPEG and FFPROBE),
+                        'version': '6.0', 'revision': REVISION}
                 if urlsplit(self.path).query=='monseo=1':
                     health['monseo']=MONSEO._ENGINE.health() if MONSEO._ENGINE else {'healthy':False}
                 self.reply(200,health)

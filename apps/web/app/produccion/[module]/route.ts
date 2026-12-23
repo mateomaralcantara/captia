@@ -9,7 +9,14 @@ const files: Record<string, () => Promise<string>> = {
   "control": () => readFile(path.resolve(process.cwd(), "../../tools/captia-local-v2/captia-prototipo.html"), "utf8"),
   "monseo": () => readFile(path.resolve(process.cwd(), "../../tools/captia-local-v2/monseo.html"), "utf8"),
   "recorder-pro": () => readFile(path.resolve(process.cwd(), "../../tools/captia-local-v2/recorder-pro.html"), "utf8"),
-  "studio-pro": () => readFile(path.resolve(process.cwd(), "../../tools/captia-local-v2/studio-pro.html"), "utf8"),
+  "studio-pro": async () => {
+    const root = path.resolve(process.cwd(), "../../tools/captia-local-v2");
+    const [page, layers, ...extensions] = await Promise.all([
+      "studio-pro.html", "studio-layers.js", "studio-music.js", "studio-speed.js", "studio-photos.js",
+    ].map(file => readFile(path.join(root, file), "utf8")));
+    return page!.replace("/*STUDIO_LAYERS*/", () =>
+      [layers!.replace("/*EXPORT_FILTERS*/false", "true"), ...extensions].join("\n"));
+  },
   "clipper-pro": () => readFile(path.resolve(process.cwd(), "../../tools/captia-local-v2/clipper-pro.html"), "utf8"),
   "lab-pro": () => readFile(path.resolve(process.cwd(), "../../tools/captia-local-v2/lab-pro.html"), "utf8"),
   "publisher-pro": () => readFile(path.resolve(process.cwd(), "../../tools/captia-local-v2/publisher-pro.html"), "utf8"),
