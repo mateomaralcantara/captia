@@ -343,6 +343,12 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(result.hidden,false);
       assert.equal(result.kept,example);
     }
+    if (route === "studio-pro") {
+      await page.locator("#svInsert").waitFor({state:"attached"});
+      await page.evaluate(()=>{document.getElementById("supraVirtualPanel").open=true});
+      assert.equal(await page.locator("#svBackground").count(),1);
+      assert.equal(await page.locator("#svCharacter").count(),1);
+    }
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");
@@ -372,6 +378,19 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(dockResult.screen.w,60);
       assert.equal(dockResult.calls[0][0],"screen");assert.equal(dockResult.calls[1][0],"cam1");
       assert.ok(Math.abs(dockResult.calls[1][3]-dockResult.before[0]*.4)<.01);
+      const virtualResult=await page.evaluate(async()=>{
+        const sample=document.createElement("canvas");sample.width=sample.height=20;
+        const c=sample.getContext("2d");c.fillStyle="#ff0000";c.fillRect(0,0,20,20);
+        const file=new File([await new Promise(resolve=>sample.toBlob(resolve,"image/png"))],"actor.png",{type:"image/png"});
+        try {
+          await vpRestore({vpCharacter:file},{...vpDefaults,vpSource:"none",vpColor:"#0000ff"});
+          setScene("virtual");draw();
+          const background=[...ctx.getImageData(5,5,1,1).data];
+          const character=[...ctx.getImageData(Math.floor(canvas.width*.9),Math.floor(canvas.height*.75),1,1).data];
+          return {background,character};
+        } finally {await vpRestore({},vpDefaults);setScene("cam1")}
+      });
+      assert.ok(virtualResult.background[2]>200&&virtualResult.character[0]>200);
       // Two independent workspaces; named scenes preserve their own visual state.
       await page.locator("#projectName").fill("Hablando de IA");
       await page.locator("#projectCreate").click();
@@ -398,7 +417,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
       assert.equal(await page.locator("#title").inputValue(),"Intro IA");
       await page.locator("#projectSceneBar").getByRole("button",{name:"Introducción IA"}).click();
-      assert.equal(await page.locator("#sceneName").textContent(),"Introducción IA");
+      await page.locator("#sceneName").filter({hasText:"Introducción IA"}).waitFor();
       await page.locator("#projectSelect").selectOption(projectB);
       await page.locator("#projectLoad").click();
       await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();

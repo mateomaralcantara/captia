@@ -156,8 +156,42 @@ setInterval(autosave,2500)
 window.addEventListener('pagehide',autosave)
 q('inspect').insertAdjacentHTML('beforebegin',`<div id="mixPanel"><p id="selectionInfo" role="status"></p><div id="mixAudio"></div><div id="mixActions"></div>
 <details><summary>Pistas · estado y bloqueo</summary><div id="mixTracks"></div></details>
-<details open><summary>Capas y publicidad</summary><div id="mixEditor"></div></details>
+<details id="supraVirtualPanel"><summary>SET virtual y personajes</summary><label>Fondo del SET<select id="svBackground"></select></label><label>Video del personaje<select id="svVideo"></select></label><label>Avatar o personaje PNG<select id="svCharacter"></select></label><label>Duración (s)<input id="svLength" type="number" min=".05" max="1800" value="10"></label><label><input id="svKey" type="checkbox" checked> Retirar color del video (chroma)</label><label>Color <input id="svColor" type="color" value="#00ff00"></label><label><input id="svAudio" type="checkbox" checked> Conservar audio del video</label><button id="svInsert" type="button">Insertar SET en línea de tiempo</button><small>Importa previamente tus imágenes y videos. Chroma requiere fondo de color; no es sustitución facial por IA.</small></details><details open><summary>Capas y publicidad</summary><div id="mixEditor"></div></details>
 <div id="mixClip"></div></div>`)
+function supraVirtualResources(){
+  for(const [id,items,label] of [['svBackground',S.studio_assets.filter(a=>a.kind==='image'),'Sin fondo'],['svVideo',S.media,'Sin video'],['svCharacter',S.studio_assets.filter(a=>a.kind==='image'),'Sin avatar']]){
+    const el=q(id),old=el.value
+    el.replaceChildren(new Option(label,''))
+    for(const a of items.filter(a=>!hidden.includes(a.id)))el.add(new Option(a.name,a.id))
+    if([...el.options].some(o=>o.value===old))el.value=old
+  }
+}
+q('supraVirtualPanel').ontoggle=()=>{if(q('supraVirtualPanel').open)supraVirtualResources()}
+action(q('fps').parentElement,'SET virtual',()=>{
+  setLayout(!ws.classList.contains('s3-no-lib'),true)
+  q('supraVirtualPanel').open=true;supraVirtualResources();q('supraVirtualPanel').scrollIntoView({block:'nearest'})
+})
+q('svInsert').onclick=safe(()=>{
+  const background=asset(q('svBackground').value),video=media(q('svVideo').value),character=asset(q('svCharacter').value)
+  const count=[background,video,character].filter(Boolean).length
+  if(!count)throw Error('Selecciona al menos un recurso')
+  if((P.layers||[]).length+count>64)throw Error('Máximo 64 capas')
+  if(background&&flags('image').locked||video&&flags('video').locked||character&&flags('overlay').locked)throw Error('Desbloquea las pistas del SET')
+  const start=total()&&cursor>=total()?0:cursor,requested=q('svLength').valueAsNumber
+  if(!Number.isFinite(requested)||requested<.05||requested>1800)throw Error('Duración de SET inválida')
+  const length=Math.min(requested,1800-start,P.clips.length?total()-start:Infinity,video?video.duration:Infinity)
+  if(length<.05)throw Error('Duración insuficiente')
+  const layer=(a,track,box,extra={})=>({clipId:crypto.randomUUID(),track,asset:a.id,start,length,x:0,y:0,w:100,h:100,opacity:100,rotation:0,crop:0,border:0,shadow:false,fadeIn:0,fadeOut:0,zoom:100,offset:0,volume:0,...box,...extra})
+  const contain=(a,pct,side)=>{const r=a.width/a.height||ratio(),w=Math.min(pct,pct*r/ratio()),h=w*ratio()/r;return {x:side==='right'?100-w:(100-w)/2,y:100-h,w,h}}
+  edit(null,()=>{
+    const layers=P.layers??=[]
+    if(background)layers.push(layer(background,'image',{}))
+    if(video)layers.push(layer(video,'video',contain(video,90,'center'),{volume:q('svAudio').checked?100:0,chroma:q('svKey').checked?{color:q('svColor').value,similarity:.25,blend:.1}:null}))
+    if(character)layers.push(layer(character,'overlay',contain(character,60,'right')))
+    choose(layers.at(-1))
+  })
+  seekProject(start+Math.min(.1,length/2));say3('SET insertado: '+count+' capas editables')
+})
 q('search').insertAdjacentHTML('afterend',`<select id="mixSort" aria-label="Orden"><option value="recent">Recientes</option><option value="name">Nombre</option><option value="kind">Tipo</option><option value="duration">Duración</option></select>`)
 q('mixSort').onchange=()=>library()
 const actions=q('mixActions')
@@ -443,6 +477,17 @@ function renderInspector(){
     role.onchange=()=>{if(!flags(role.value).locked)patch({track:role.value});else renderInspector()}
     editor.append(role)
   }
+  const replace=document.createElement('select')
+  replace.setAttribute('aria-label','Sustituir recurso de la capa')
+  replace.add(new Option('Sustituir personaje o recurso…',''))
+  for(const item of (a.track==='video'?S.media:S.studio_assets.filter(x=>x.kind==='image')))replace.add(new Option(item.name,item.id))
+  replace.onchange=()=>{const item=a.track==='video'?media(replace.value):asset(replace.value);if(!item)return;if(a.track==='video'&&(a.offset+a.length*(a.speed||1)>item.duration+.001))return say3('El reemplazo debe cubrir la duración de la capa');patch({asset:item.id})}
+  editor.append(replace)
+  if(a.track==='video'){
+    editor.insertAdjacentHTML('beforeend','<label><input type="checkbox" id="svLayerKey"> Chroma del personaje</label><label>Color <input type="color" id="svLayerColor"></label><label>Tolerancia <input type="range" id="svSimilarity" min=".01" max="1" step=".01"></label><label>Suavizado <input type="range" id="svBlend" min="0" max="1" step=".01"></label>')
+    q('svLayerKey').checked=!!a.chroma;q('svLayerColor').value=a.chroma?.color||'#00ff00';q('svSimilarity').value=a.chroma?.similarity??.25;q('svBlend').value=a.chroma?.blend??.1
+    for(const id of ['svLayerKey','svLayerColor','svSimilarity','svBlend'])q(id).onchange=()=>patch({chroma:q('svLayerKey').checked?{color:q('svLayerColor').value,similarity:+q('svSimilarity').value,blend:+q('svBlend').value}:null})
+  }
   for(const [name,x,y,w,h] of [['Completa',0,0,100,100],['Esquina',72,4,25,25],['Flotante',55,20,40,40],['Banner',5,78,90,17],['Mitad izq.',0,0,50,100],['Mitad der.',50,0,50,100]]){
     action(editor,name,()=>edit(a.track,()=>{Object.assign(a,{x,y,w,h});delete a.endX;delete a.endY}))
   }
@@ -473,7 +518,26 @@ const canvas=document.createElement('div')
 canvas.id='mixCanvas'
 q('screen').prepend(canvas)
 canvas.append(v,q('previewTitle'))
-const nodes=new Map()
+const nodes=new Map(),keyedNodes=new Map()
+function removeKeyed(a){keyedNodes.get(a)?.canvas.remove();keyedNodes.delete(a)}
+function supraKeyPreview(a,video){
+  if(!a.chroma||video.readyState<2||!video.videoWidth){removeKeyed(a);video.style.visibility='visible';return video}
+  let state=keyedNodes.get(a)
+  if(!state){const cv=document.createElement('canvas');cv.className='visual';cv.onpointerdown=e=>direct(e,a);canvas.append(cv);state={canvas:cv,ctx:cv.getContext('2d',{willReadFrequently:true})};keyedNodes.set(a,state)}
+  const signature=video.currentTime+JSON.stringify(a.chroma)
+  if(state.signature!==signature){
+    const f=Math.min(1,640/Math.max(video.videoWidth,video.videoHeight)),w=Math.max(2,Math.round(video.videoWidth*f)),h=Math.max(2,Math.round(video.videoHeight*f))
+    state.canvas.width=w;state.canvas.height=h
+    try{
+      state.ctx.drawImage(video,0,0,w,h)
+      const im=state.ctx.getImageData(0,0,w,h),d=im.data,c=a.chroma.color
+      const rgb=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),tol=a.chroma.similarity,blend=a.chroma.blend
+      for(let i=0;i<d.length;i+=4){const dist=Math.hypot(d[i]-rgb[0],d[i+1]-rgb[1],d[i+2]-rgb[2])/(255*Math.sqrt(3));d[i+3]=Math.round(255*(blend?clamp((dist-tol)/blend,0,1):Number(dist>tol)))}
+      state.ctx.putImageData(im,0,0);state.signature=signature
+    }catch{removeKeyed(a);video.style.visibility='visible';return video}
+  }
+  video.style.visibility='hidden';return state.canvas
+}
 function resizeCanvas(){
   const screen=q('screen'),width=Math.min(screen.clientWidth,screen.clientHeight*ratio()),height=width/ratio()
   Object.assign(canvas.style,{width:width+'px',height:height+'px',top:(screen.clientHeight-height)/2+'px',left:(screen.clientWidth-width)/2+'px'})
@@ -522,9 +586,11 @@ function paint(){
     if(hasRate(a)&&!cachedURL(a))continue
     active.add(a)
     let node=nodes.get(a)
+    const sourceURL=cachedURL(a)||(isVideo?studioURL(a.asset):resource(a.asset)+(audio&&asset(a.asset)?.music?'?preview':''))
+    if(node&&node.dataset.source!==sourceURL){node.pause?.();node.remove();removeKeyed(a);nodes.delete(a);node=null}
     if(!node){
       node=document.createElement(audio?'audio':isVideo?'video':'img')
-      node.src=cachedURL(a)||(isVideo?studioURL(a.asset):resource(a.asset)+(audio&&asset(a.asset)?.music?'?preview':''))
+      node.src=sourceURL;node.dataset.source=sourceURL
       if(!audio){
         node.className='visual'
         node.onpointerdown=e=>direct(e,a)
@@ -548,14 +614,15 @@ function paint(){
     const x=a.x+((a.endX??a.x)-a.x)*progress,y=a.y+((a.endY??a.y)-a.y)*progress
     const opacity=a.opacity/100*Math.min(1,a.fadeIn?dt/a.fadeIn:1)*Math.min(1,a.fadeOut?(a.length-dt)/a.fadeOut:1)
     const scale=1+(a.zoom/100-1)*progress
-    node.dataset.clipId=a.clipId
-    node.classList.toggle('picked',isSelected(a))
-    Object.assign(node.style,{left:x+'%',top:y+'%',width:a.w+'%',height:a.h+'%',opacity,
+    const visual=isVideo?supraKeyPreview(a,node):node
+    visual.dataset.clipId=a.clipId
+    visual.classList.toggle('picked',isSelected(a))
+    Object.assign(visual.style,{left:x+'%',top:y+'%',width:a.w+'%',height:a.h+'%',opacity,
       zIndex:10+P.layers.indexOf(a),transform:`rotate(${a.rotation}deg) scale(${scale/(1-a.crop/50)})`,
       clipPath:`inset(${a.crop}%)`,border:`${Math.min(a.w*canvas.clientWidth,a.h*canvas.clientHeight)*a.border/10000}px solid white`,
       filter:a.shadow?'drop-shadow(3px 3px 0 #0009)':''})
   }
-  for(const [a,node] of nodes)if(!active.has(a)){node.pause?.();node.remove();nodes.delete(a)}
+  for(const [a,node] of nodes)if(!active.has(a)){node.pause?.();node.remove();removeKeyed(a);nodes.delete(a)}
 }
 function tick(){
   if(clock){

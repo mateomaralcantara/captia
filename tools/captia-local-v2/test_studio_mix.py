@@ -21,7 +21,8 @@ class Contracts(unittest.TestCase):
 
     def test_invalid(self):
         for layer in [dict(track='unknown'),dict(track='image', x=float('nan')),
-                      dict(track='image', length=-1),dict(track='image', rotation='1;movie')]:
+                      dict(track='image', chroma={'color':'#00ff00'}),
+                      dict(track='video', chroma={'color':'bad'}),dict(track='image', length=-1),dict(track='image', rotation='1;movie')]:
             with self.assertRaises(ValueError):
                 normalize(None, dict(layers=[layer]), num, choice, text)
 
@@ -92,6 +93,34 @@ class Integration(unittest.TestCase):
             audio=self.render(saved)
             with urllib.request.urlopen(BASE+'/studio-asset/'+audio) as stream:
                 self.assertEqual(stream.read(4),b'RIFF')
+
+    def test_virtual_set_chroma(self):
+        self.token=self.api('state')['token']
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)/'base.mp4'
+            actor=Path(tmp)/'actor.mp4'
+            backdrop=Path(tmp)/'blue.png'
+            output=Path(tmp)/'result.mp4'
+            ff=['ffmpeg','-v','error','-y','-threads','1','-filter_threads','1']
+            subprocess.check_call(ff+['-f','lavfi','-i','color=black:s=320x180:r=24:d=1','-c:v','libx264',str(base)])
+            subprocess.check_call(ff+['-f','lavfi','-i','color=0x00ff00:s=320x180:r=24:d=1',
+                '-vf','drawbox=x=120:y=50:w=80:h=80:color=red:t=fill','-c:v','libx264',str(actor)])
+            subprocess.check_call(ff+['-f','lavfi','-i','color=blue:s=320x180','-frames:v','1','-threads','1',str(backdrop)])
+            src=self.api('clipper-pro/upload',base)['id']
+            performer=self.api('clipper-pro/upload',actor)['id']
+            bg=self.api('studio/asset',backdrop)['id']
+            project=dict(name='Virtual SET QA',format='16:9',resolution=720,fps=24,
+                clips=[dict(source=src,start=0,end=1)],layers=[
+                    dict(track='image',asset=bg,start=0,length=1,x=0,y=0,w=100,h=100),
+                    dict(track='video',asset=performer,start=0,length=1,x=0,y=0,w=100,h=100,
+                         chroma=dict(color='#00ff00',similarity=.25,blend=.1))])
+            ident=self.render(self.api('studio/save',project))
+            output.write_bytes(urllib.request.urlopen(BASE+'/media/'+ident).read())
+            def pixel(x,y):
+                return subprocess.check_output(ff+['-ss','0.5','-i',str(output),'-frames:v','1',
+                    '-vf',f'crop=2:2:{x}:{y},format=rgb24','-f','rawvideo','-'])[:3]
+            self.assertGreater(pixel(80,80)[2],200)
+            self.assertGreater(pixel(640,360)[0],200)
 
 
 if __name__=='__main__':
