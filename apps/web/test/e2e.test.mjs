@@ -324,16 +324,20 @@ test("producción conserva las interfaces originales sin exigir organización pa
         const prior=S, originalApi=api;
         let sent;
         try{
-          S={...S,health:{...S.health,link_version:"1.0",social_download:true},link_jobs:[]};
+          S={...S,health:{...S.health,link_version:"1.0",social_download:true,link_storage:[{id:"clipper",path:"E:/CAPTIA/Clipper/Videos",available:true,free_bytes:1024**3},{id:"clipper_f",path:"F:/Clipper/Videos",available:true,free_bytes:10*1024**3}]},link_jobs:[]};
           api=async(path,body)=>{if(path==="/api/link/start"){sent=body;throw Error("Error simulado de descarga")}return originalApi(path,body)};
           document.getElementById("linkRights").checked=true;
           linkRender();
+          document.getElementById("linkDestination").value="clipper_f";
+          linkRender();
+          if(!document.getElementById("linkStorageStatus").textContent.includes("10.00 GiB")) throw Error("Espacio de destino incorrecto");
           await document.getElementById("linkForm").onsubmit({preventDefault(){}});
           return {sent,feedback:document.getElementById("linkFeedback").textContent,hidden:document.getElementById("linkFeedback").hidden,kept:document.getElementById("linkUrl").value};
         } finally {S=prior;api=originalApi;linkRender()}
       });
       assert.equal(result.sent.url,example);
       assert.equal(result.sent.mode,"social");
+      assert.equal(result.sent.destination,"clipper_f");
       assert.equal(result.sent.production,null);
       assert.equal(result.feedback,"Error simulado de descarga");
       assert.equal(result.hidden,false);

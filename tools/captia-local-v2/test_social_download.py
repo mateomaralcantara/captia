@@ -1,3 +1,5 @@
+import os
+import shutil
 import tempfile
 import threading
 import unittest
@@ -5,6 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import captia_social_download as social
+import clipper_bridge as bridge
+import clip_library as library
 from captia_link import LinkCapture, source_url
 
 
@@ -88,6 +92,47 @@ class SocialDownloadTests(unittest.TestCase):
             self.assertEqual(media['id']['storage'], 'clipper')
             self.assertEqual(media['id']['file'], 'Videos/id.mp4')
             self.assertNotIn('url', job)
+
+class SecondaryStorageTests(unittest.TestCase):
+    def test_select_and_resolve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            primary=Path(tmp)/'E'; secondary=Path(tmp)/'F'
+            primary.mkdir(); secondary.mkdir()
+            with patch.dict(os.environ,{'CAPTIA_CLIPPER_SECONDARY_HOME':str(secondary)}), patch.object(bridge,'BASE',primary):
+                def usage(path):
+                    free=100 if Path(path).is_relative_to(primary) else 1000
+                    return shutil._ntuple_diskusage(2000,2000-free,free)
+                with patch.object(bridge.shutil,'disk_usage',side_effect=usage):
+                    self.assertEqual(bridge.choose_original_storage('auto',200),('clipper_f',secondary/'Videos'))
+                    self.assertEqual(bridge.choose_original_storage('auto',50),('clipper',primary/'Videos'))
+                    self.assertEqual(bridge.choose_original_storage('clipper_f',50),('clipper_f',secondary/'Videos'))
+                    with self.assertRaises(ValueError): bridge.choose_original_storage('clipper',200)
+                    with self.assertRaises(ValueError): bridge.choose_original_storage('auto',2000)
+                    with self.assertRaises(ValueError): bridge.choose_original_storage('../other',1)
+                record={'storage':'clipper_f','file':'Videos/example.mp4'}
+                self.assertEqual(library.media_path(record,primary,primary),secondary/'Videos/example.mp4')
+                with self.assertRaises(ValueError): bridge.original_media_path('clipper_f','../escape.mp4')
+
+    def test_worker_registers_secondary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            primary=Path(tmp)/'E'; secondary=Path(tmp)/'F'
+            (secondary/'Videos').mkdir(parents=True)
+            media={}
+            link=LinkCapture(primary,'ffmpeg','ffprobe',None,lambda j,**kw:j.update(kw),
+                             lambda kind,key:media.get(key),lambda:[],
+                             lambda kind,obj:media.update({obj['id']:obj}),None,None,None,
+                             lambda:'now',threading.RLock())
+            job={'id':'id','name':'Video','height':720,'platform':'YouTube','destination':'clipper_f'}
+            def fake_download(url,ffmpeg,folder,final,height,stop,probe,progress):
+                self.assertEqual(folder,secondary/'Videos')
+                final.write_bytes(b'video')
+                return {'duration':12}
+            with patch.dict(os.environ,{'CAPTIA_CLIPPER_SECONDARY_HOME':str(secondary)}), patch.object(social,'download',side_effect=fake_download):
+                link.work_social(job,'https://youtu.be/x',None)
+            self.assertEqual(job['status'],'done')
+            self.assertEqual(media['id']['storage'],'clipper_f')
+            self.assertTrue((secondary/'Videos/id.mp4').is_file())
+            self.assertFalse(primary.exists())
 
 if __name__ == '__main__':
     unittest.main()
