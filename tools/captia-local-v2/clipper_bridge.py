@@ -45,8 +45,69 @@ def external_path(relative):
     if not p.is_relative_to(root): raise ValueError('Ruta de medios fuera del almacenamiento Clipper')
     return p
 
+# A second originals root, independent of the production engine and existing E: projects.
+# Tests or managed installations may configure it explicitly; the Windows default is F:\\Clipper.
+def original_roots(base=None):
+    primary=Path(base if base is not None else BASE).resolve()
+    roots={'clipper':primary}
+    configured=os.environ.get('CAPTIA_CLIPPER_SECONDARY_HOME', r'F:\Clipper' if os.name=='nt' else '')
+    if configured:
+        candidate=Path(configured)
+        if candidate.is_absolute():
+            secondary=candidate.resolve()
+            if secondary!=primary: roots['clipper_f']=secondary
+    return roots
+
+def original_folder(storage, base=None):
+    roots=original_roots(base)
+    if not isinstance(storage,str) or storage not in roots: raise ValueError('Destino de almacenamiento no autorizado')
+    root=roots[storage]; folder=(root/'Videos').resolve()
+    if not folder.is_relative_to(root): raise ValueError('Carpeta Videos fuera del almacenamiento autorizado')
+    return folder
+
+def original_media_path(storage, relative, base=None):
+    root=original_roots(base).get(storage)
+    if root is None or not isinstance(relative,str): raise ValueError('Almacenamiento no disponible o ruta inválida')
+    folder=original_folder(storage,base); p=(root/relative).resolve()
+    if not p.is_relative_to(folder) or p==folder: raise ValueError('Ruta fuera de Videos')
+    return p
+
+def original_storage_status(base=None):
+    rows=[]
+    for storage,root in original_roots(base).items():
+        folder=root/'Videos'; free=0; available=False
+        try:
+            folder=original_folder(storage,base)
+            anchor=Path(root.anchor)
+            if anchor.is_dir():
+                ancestor=folder
+                while not ancestor.exists() and ancestor!=ancestor.parent: ancestor=ancestor.parent
+                if ancestor.is_dir():
+                    free=shutil.disk_usage(ancestor).free
+                    available=True
+        except (OSError,ValueError):
+            pass
+        rows.append(dict(id=storage,path=str(folder),free_bytes=free,available=available))
+    return rows
+
+def choose_original_storage(destination, required, base=None):
+    rows=original_storage_status(base)
+    if not isinstance(destination,str) or destination not in ('auto',*(r['id'] for r in rows)):
+        raise ValueError('Destino de almacenamiento no autorizado')
+    candidates=rows if destination=='auto' else [r for r in rows if r['id']==destination]
+    for row in candidates:
+        if not row['available'] or row['free_bytes']<required: continue
+        try:
+            folder=original_folder(row['id'],base); folder.mkdir(parents=True,exist_ok=True)
+            if shutil.disk_usage(folder).free>=required: return row['id'],folder
+        except OSError:
+            continue
+    detail='; '.join(f"{r['path']}: {r['free_bytes']/1024**3:.2f} GiB libres" if r['available'] else f"{r['path']}: no disponible" for r in candidates)
+    raise ValueError(f'Espacio insuficiente o destino no disponible. Se requieren {required/1024**3:.2f} GiB. {detail}')
+
 def media_path(media, local):
     if media.get('storage') == 'clipper': return external_path(media['file'])
+    if media.get('storage') == 'clipper_f': return original_media_path('clipper_f',media['file'])
     return local / media['file']
 
 def source_key(path):

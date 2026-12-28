@@ -292,7 +292,11 @@ test("producción conserva las interfaces originales sin exigir organización pa
     const original = await readFile(path.join(root, "tools/captia-local-v2", source), "utf8");
     const response = await page.goto(`${webUrl}/produccion/${route}`);
     assert.equal(response.status(), 200, route);
-    assert.match(response.headers()["permissions-policy"], /camera=\(self\)/);
+    // Only capture pages need camera/microphone access; keep all other modules restricted.
+    const capturePolicy = route === "recorder-pro"
+      ? "camera=(self), microphone=(self), geolocation=()"
+      : "camera=(), microphone=(), geolocation=()";
+    assert.equal(response.headers()["permissions-policy"], capturePolicy, route);
     assert.equal(await page.locator("#captia-cloud-nav a[aria-current=page]").count(), 1);
     const missing = await page.evaluate((html) => {
       const doc = new DOMParser().parseFromString(html, "text/html");
@@ -300,6 +304,51 @@ test("producción conserva las interfaces originales sin exigir organización pa
         .map((control) => control.id).filter((id) => !document.getElementById(id));
     }, original);
     assert.deepEqual(missing, [], route);
+    if (route === "clipper-pro") {
+      await page.getByRole("button", {name:"Descargar video de red social", exact:true}).click();
+      const link=page.locator("#linkUrl");
+      assert.equal(await link.evaluate(el=>el.tagName),"TEXTAREA");
+      assert.equal(await page.locator("#linkAuto").isChecked(),false);
+      assert.ok(await link.evaluate(el=>el.getBoundingClientRect().width >= el.closest("form").getBoundingClientRect().width*.9));
+      await page.locator("#linkMode").selectOption("recorded");
+      const example="https://www.youtube.com/watch?v=mock-local-test-only&feature=share";
+      await link.fill(example);
+      assert.equal(await link.inputValue(),example);
+      assert.equal(await page.locator("#linkMode").inputValue(),"social");
+      assert.equal(await page.locator("#linkStart").textContent(),"Descargar video");
+      assert.equal(await page.locator("#linkCaptureOptions").isVisible(),false);
+      await page.locator("#linkAuto").check();
+      assert.equal(await page.locator("#linkProductionRights").isVisible(),true);
+      await page.locator("#linkAuto").uncheck();
+      const result=await page.evaluate(async()=>{
+        const prior=S, originalApi=api;
+        let sent;
+        try{
+          S={...S,health:{...S.health,link_version:"1.0",social_download:true,link_storage:[{id:"clipper",path:"E:/CAPTIA/Clipper/Videos",available:true,free_bytes:1024**3},{id:"clipper_f",path:"F:/Clipper/Videos",available:true,free_bytes:10*1024**3}]},link_jobs:[]};
+          api=async(path,body)=>{if(path==="/api/link/start"){sent=body;throw Error("Error simulado de descarga")}return originalApi(path,body)};
+          document.getElementById("linkRights").checked=true;
+          linkRender();
+          document.getElementById("linkDestination").value="clipper_f";
+          linkRender();
+          if(!document.getElementById("linkStorageStatus").textContent.includes("10.00 GiB")) throw Error("Espacio de destino incorrecto");
+          await document.getElementById("linkForm").onsubmit({preventDefault(){}});
+          return {sent,feedback:document.getElementById("linkFeedback").textContent,hidden:document.getElementById("linkFeedback").hidden,kept:document.getElementById("linkUrl").value};
+        } finally {S=prior;api=originalApi;linkRender()}
+      });
+      assert.equal(result.sent.url,example);
+      assert.equal(result.sent.mode,"social");
+      assert.equal(result.sent.destination,"clipper_f");
+      assert.equal(result.sent.production,null);
+      assert.equal(result.feedback,"Error simulado de descarga");
+      assert.equal(result.hidden,false);
+      assert.equal(result.kept,example);
+    }
+    if (route === "studio-pro") {
+      await page.locator("#svInsert").waitFor({state:"attached"});
+      await page.evaluate(()=>{document.getElementById("supraVirtualPanel").open=true});
+      assert.equal(await page.locator("#svBackground").count(),1);
+      assert.equal(await page.locator("#svCharacter").count(),1);
+    }
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");
@@ -329,6 +378,32 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(dockResult.screen.w,60);
       assert.equal(dockResult.calls[0][0],"screen");assert.equal(dockResult.calls[1][0],"cam1");
       assert.ok(Math.abs(dockResult.calls[1][3]-dockResult.before[0]*.4)<.01);
+      // Exercise the public controls, as the local and cloud pages share this UI.
+      const setPanel=page.locator("#virtualSetPanel");
+      await setPanel.locator("summary").click();
+      const actor=await page.evaluate(()=>{
+        const sample=document.createElement("canvas");sample.width=sample.height=20;
+        const c=sample.getContext("2d");c.fillStyle="#ff0000";c.fillRect(0,0,20,20);
+        return sample.toDataURL("image/png").split(",")[1];
+      });
+      await page.locator("#vpSource").selectOption("none");
+      await page.locator("#vpColor").fill("#0000ff");
+      await page.locator("#vpCharacter").setInputFiles({name:"actor.png",mimeType:"image/png",buffer:Buffer.from(actor,"base64")});
+      await page.locator("#vpStatus").filter({hasText:"actor.png listo"}).waitFor();
+      await page.locator("#vpTake").click();
+      await page.locator("#sceneName").filter({hasText:"SET virtual"}).waitFor();
+      await page.locator("#vpStatus").filter({hasText:"SET activo en el monitor de programa"}).waitFor();
+      const pixels=await page.evaluate(()=>{
+        const canvas=document.getElementById("canvas"),ctx=canvas.getContext("2d");
+        return {background:[...ctx.getImageData(5,5,1,1).data],
+          character:[...ctx.getImageData(Math.floor(canvas.width*.9),Math.floor(canvas.height*.75),1,1).data]};
+      });
+      assert.ok(pixels.background[2]>200&&pixels.character[0]>200,JSON.stringify(pixels));
+      await page.locator("#vpClearCharacter").click();
+      await page.locator("#vpSource").selectOption("cam1");
+      await page.locator("#vpColor").fill("#162c40");
+      await setPanel.locator("summary").click();
+      await page.evaluate(()=>setScene("cam1"));
       // Two independent workspaces; named scenes preserve their own visual state.
       await page.locator("#projectName").fill("Hablando de IA");
       await page.locator("#projectCreate").click();
@@ -355,7 +430,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
       assert.equal(await page.locator("#title").inputValue(),"Intro IA");
       await page.locator("#projectSceneBar").getByRole("button",{name:"Introducción IA"}).click();
-      assert.equal(await page.locator("#sceneName").textContent(),"Introducción IA");
+      await page.locator("#sceneName").filter({hasText:"Introducción IA"}).waitFor();
       await page.locator("#projectSelect").selectOption(projectB);
       await page.locator("#projectLoad").click();
       await page.locator("#projectStatus").filter({hasText:"Estudio cargado"}).waitFor();
@@ -556,9 +631,16 @@ test("producción conserva las interfaces originales sin exigir organización pa
       const saved=await readFile(await (await downloadPromise).path());
       assert.equal(saved.toString("ascii",0,4),"RIFF");
       assert.equal(saved.readUInt32LE(24),48000);
-      assert.equal(saved.length,lowTone.length);
+      assert.equal(saved.readUInt32LE(4),saved.length-8);
+      assert.equal(saved.toString("ascii",36,40),"data");
+      assert.equal(saved.readUInt32LE(40),saved.length-44);
+      assert.equal((saved.length-44)%2,0);
+      // Browser decoding may resample to the device rate before the 48 kHz render.
+      // Allow a single frame of rounding, not truncation or an invalid WAV.
+      const frames=(saved.length-44)/2;
+      assert.ok(Math.abs(frames-96000)<=1,"Voice Lab preserves the two-second duration within one sample");
       let originalEnergy=0,cleanEnergy=0;
-      for(let i=48000;i<96000;i++){originalEnergy+=lowTone.readInt16LE(44+i*2)**2;cleanEnergy+=saved.readInt16LE(44+i*2)**2;}
+      for(let i=48000;i<Math.min(frames,96000);i++){originalEnergy+=lowTone.readInt16LE(44+i*2)**2;cleanEnergy+=saved.readInt16LE(44+i*2)**2;}
       assert.ok(cleanEnergy<originalEnergy*.2,"Voice Lab attenuates low-frequency energy");
       await page.locator("#vlMastering > summary").click();
       await page.locator("#vlNormalize").check();
@@ -586,7 +668,7 @@ test("producción conserva las interfaces originales sin exigir organización pa
       const mutedTone = await levels();
       assert.ok(mutedTone[0] < both[0]-15 && mutedTone[1] > both[1]-8, JSON.stringify({both, mutedTone}));
       await toneA.locator('[data-pro="mute"]').click();
-      await toneA.locator('summary').click();
+      await toneA.locator("summary").filter({hasText:"Ecualización y dinámica"}).click();
       await toneA.locator('[data-pro="preset"]').selectOption("podcast");
       await page.waitForFunction(() => proChannels.get("local-test-tone-a").compOn && proChannels.get("local-test-tone-a").eqOn && proChannels.get("local-test-tone-a").highpass);
       assert.equal(await toneA.locator('[data-pro="compOn"]').isChecked(), true);

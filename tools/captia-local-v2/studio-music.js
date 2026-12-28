@@ -84,6 +84,7 @@ setInterval(safe(scanMusic),12000)
 musicTab.onclick=safe(async()=>{tab='music';tabs();await scanMusic()})
 const generalAccept=q('upload').accept
 const generalLibrary=library
+// eslint-disable-next-line no-func-assign -- Extend the shared editor library handler.
 library=function(){
   const enabled=tab==='music'
   musicTab.classList.toggle('active',enabled)

@@ -23,6 +23,7 @@ import captia_voice_lab as VOICE_LAB
 from captia_publisher import Publisher
 from captia_studio import Studio
 from captia_link import LinkCapture
+from captia_social_download import available as social_download_available
 
 ROOT=Path(__file__).resolve().parent
 revision_file = ROOT / '.installed-revision'
@@ -433,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
                 for j in data['clipper_jobs']:
                     m=lookup('media',j.get('source'))
                     if m and not j.get('source_key'): j['source_key']=CB.source_key(media_path(m))
-                self.reply(200,{**data,'token':TOKEN,'health':{'ffmpeg':bool(FFMPEG and FFPROBE),'adb':bool(ADB) and PHONES_ENABLED,'scrcpy':bool(SCRCPY) and PHONES_ENABLED,'phones_enabled':PHONES_ENABLED,'clipper_pro':CB.ready(),'clipper_version':'2.3','publisher_version':'1.0','recorder_version':'1.0','lab_version':'1.0','studio_version':'1.0','link_version':'1.0','youtube':(CREDS/'youtube-token.json').exists(),'data':str(DATA)}})
+                self.reply(200,{**data,'token':TOKEN,'health':{'ffmpeg':bool(FFMPEG and FFPROBE),'adb':bool(ADB) and PHONES_ENABLED,'scrcpy':bool(SCRCPY) and PHONES_ENABLED,'phones_enabled':PHONES_ENABLED,'clipper_pro':CB.ready(),'clipper_version':'2.3','publisher_version':'1.0','recorder_version':'1.0','lab_version':'1.0','studio_version':'1.0','link_version':'1.0','social_download':social_download_available(),'link_storage':CB.original_storage_status(),'youtube':(CREDS/'youtube-token.json').exists(),'data':str(DATA)}})
             elif p=='/api/clip-library':
                 with LOCK:
                     report = STATE.get('clip_library_report')
@@ -563,9 +564,8 @@ class Handler(BaseHTTPRequestHandler):
                 if suffix not in ('.mp4','.mov','.mkv','.webm','.avi') or not 0<n<=2*1024**3: raise ValueError('Video válido de hasta 2 GB requerido')
                 id=uid(); external=p=='/api/clipper-pro/upload'
                 if external:
-                    (CB.BASE/'Videos').mkdir(parents=True,exist_ok=True)
-                    path=CB.external_path('Videos/'+id+suffix)
-                    if shutil.disk_usage(path.parent).free<n+2*1024**3: raise ValueError('Espacio insuficiente en E:')
+                    storage,folder=CB.choose_original_storage('auto',n+2*1024**3)
+                    path=CB.original_media_path(storage,'Videos/'+id+suffix)
                 else: path=MEDIA/(id+suffix)
                 expected=self.headers.get('X-Captia-SHA256') if external else None
                 if expected is not None and not re.fullmatch(r'[0-9a-f]{64}',expected):
@@ -583,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('El video recibido no coincide con su SHA-256')
                     info=probe(path)
                     if digest: info['sha256']=digest.hexdigest()
-                    result=add('media',{'id':id,'file':('Videos/'+path.name) if external else path.name,'storage':'clipper' if external else 'local','name':name,'kind':'original','created':now(),'size':n,**info})
+                    result=add('media',{'id':id,'file':('Videos/'+path.name) if external else path.name,'storage':storage if external else 'local','name':name,'kind':'original','created':now(),'size':n,**info})
                 except Exception: path.unlink(missing_ok=True); raise
             else:
                 d=self.body()

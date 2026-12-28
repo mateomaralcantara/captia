@@ -26,6 +26,8 @@ def contained(root, name):
 def media_path(record, media, exports):
     if record.get('storage') == 'clipper':
         return bridge.external_path(record['file'])
+    if record.get('storage') == 'clipper_f':
+        return bridge.original_media_path('clipper_f', record['file'])
     return contained(exports if record.get('storage') == 'exports' else media, record['file'])
 
 
@@ -54,6 +56,12 @@ def scan(records, media, exports, cache, ffmpeg, ffprobe):
     roots = [(media, None, 'original'), (exports, 'exports', 'clip'),
              (bridge.BASE / 'Videos', 'clipper', 'original'),
              (bridge.BASE / 'Clips', 'clipper', 'clip')]
+    secondary = bridge.original_roots().get('clipper_f')
+    if secondary is not None:
+        try:
+            roots.append((bridge.original_folder('clipper_f'), 'clipper_f', 'original'))
+        except (OSError, ValueError):
+            pass
     report = dict(files=0, clips=0, originals=0, recovered=0, thumbnails=0,
                   duplicates=[], missing=[], paths_repaired=[], errors=[], deferred=[])
     indexed = {}
@@ -73,11 +81,13 @@ def scan(records, media, exports, cache, ffmpeg, ffprobe):
     candidates = {path: None for path in indexed}
     for root, storage, kind in roots:
         for path in sorted(root.rglob('*')):
+            if path.name.endswith('.partial.mkv') or any(part.startswith('.social-') for part in path.relative_to(root).parts):
+                continue
             if path.suffix.lower() not in FORMATS or not path.is_file() or path.is_symlink():
                 continue
             resolved = path.resolve()
             if resolved.is_relative_to(root.resolve()):
-                base = bridge.BASE if storage == 'clipper' else root
+                base = bridge.original_roots()[storage] if storage in ('clipper','clipper_f') else root
                 candidates[resolved] = (resolved.relative_to(base).as_posix(), storage, kind)
 
     cache.mkdir(parents=True, exist_ok=True)

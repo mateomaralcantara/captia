@@ -1,4 +1,5 @@
 """Composición de pistas sobre la secuencia normalizada de SUPRA."""
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -31,6 +32,11 @@ def normalize(studio, project, num, choice, text):
                 layer[key] = num(raw[key], -100, 100, key)
         if layer['start'] + layer['length'] > 1800:
             raise ValueError('Capa fuera de los 30 minutos')
+        chroma = raw.get('chroma')
+        if chroma is not None:
+            if track != 'video' or not isinstance(chroma, dict) or not isinstance(chroma.get('color'), str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', chroma['color']):
+                raise ValueError('Chroma requiere video y color RGB válido')
+            layer['chroma'] = dict(color=chroma['color'], similarity=num(chroma.get('similarity', .25), .01, 1, 'Tolerancia de chroma'), blend=num(chroma.get('blend', .1), 0, 1, 'Suavizado de chroma'))
         if track == 'video':
             from studio_speed import settings
             layer.update(settings(raw))
@@ -140,6 +146,9 @@ def compose(studio, job, work, joined, output, width, height, duration):
         w, h = round(width*item['w']/100), round(height*item['h']/100)
         crop = 1 - item['crop']/50
         filters = ['setpts=PTS-STARTPTS', 'format=rgba', f'crop=iw*{crop}:ih*{crop}', f'scale={w}:{h}']
+        if item.get('chroma'):
+            key = item['chroma']
+            filters.insert(2, f"colorkey=0x{key['color'][1:]}:{key['similarity']}:{key['blend']}")
         border = round(min(w,h)*item['border']/100)
         if border:
             filters.append(f'drawbox=color=white:t={border}')
