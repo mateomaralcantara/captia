@@ -23,6 +23,7 @@ import captia_voice_lab as VOICE_LAB
 from captia_publisher import Publisher
 from captia_studio import Studio
 from captia_link import LinkCapture
+from captia_social_download import available as social_download_available
 
 ROOT=Path(__file__).resolve().parent
 revision_file = ROOT / '.installed-revision'
@@ -433,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
                 for j in data['clipper_jobs']:
                     m=lookup('media',j.get('source'))
                     if m and not j.get('source_key'): j['source_key']=CB.source_key(media_path(m))
-                self.reply(200,{**data,'token':TOKEN,'health':{'ffmpeg':bool(FFMPEG and FFPROBE),'adb':bool(ADB) and PHONES_ENABLED,'scrcpy':bool(SCRCPY) and PHONES_ENABLED,'phones_enabled':PHONES_ENABLED,'clipper_pro':CB.ready(),'clipper_version':'2.3','publisher_version':'1.0','recorder_version':'1.0','lab_version':'1.0','studio_version':'1.0','link_version':'1.0','youtube':(CREDS/'youtube-token.json').exists(),'data':str(DATA)}})
+                self.reply(200,{**data,'token':TOKEN,'health':{'ffmpeg':bool(FFMPEG and FFPROBE),'adb':bool(ADB) and PHONES_ENABLED,'scrcpy':bool(SCRCPY) and PHONES_ENABLED,'phones_enabled':PHONES_ENABLED,'clipper_pro':CB.ready(),'clipper_version':'2.3','publisher_version':'1.0','recorder_version':'1.0','lab_version':'1.0','studio_version':'1.0','link_version':'1.0','social_download':social_download_available(),'youtube':(CREDS/'youtube-token.json').exists(),'data':str(DATA)}})
             elif p=='/api/clip-library':
                 with LOCK:
                     report = STATE.get('clip_library_report')
