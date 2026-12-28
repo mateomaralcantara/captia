@@ -14,7 +14,7 @@
     "dev:api": "pnpm run build:packages && pnpm --filter @captia/api run dev",
     "dev:web": "pnpm run build:packages && pnpm --filter @captia/web run dev",
     "typecheck": "pnpm run build:packages && pnpm -r run typecheck",
-    "lint": "eslint .",
+    "lint": "eslint . && node scripts/lint-studio.mjs",
     "test": "pnpm run build:packages && pnpm -r --filter \"./packages/**\" run test && scripts/test-db.sh pnpm run test:with-db",
     "test:with-db": "node --test tests/db/*.test.mjs && pnpm --filter @captia/api run test",
     "test:db": "scripts/test-db.sh node --test tests/db/*.test.mjs",

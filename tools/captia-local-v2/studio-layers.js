@@ -263,6 +263,7 @@ function filtered(){
   return list
 }
 let lastList=''
+// eslint-disable-next-line no-func-assign -- Extend the shared editor library handler.
 library=function(){
   const list=filtered(),key=JSON.stringify([list,tab,hidden])
   if(lastList===key)return
@@ -390,6 +391,7 @@ function renderLayers(track,px){
       edit('original',()=>{P.audio.push({track:'original',asset:a.id,start,offset:c.start,length:dur(c),volume:c.volume});c.volume=0})
     })
     clip.insertAdjacentHTML('beforeend',`<label>Temperatura<input id="temperature" type="range" min="-1" max="1" step=".05" value="${c.temperature||0}"></label>`)
+    // eslint-disable-next-line no-constant-condition -- The local/cloud server replaces this feature flag before serving.
     if(/*EXPORT_FILTERS*/false){
       clip.insertAdjacentHTML('beforeend','<small>Solo al exportar</small><label><input id="stabilize" type="checkbox"> Estabilizar video</label>')
       q('stabilize').checked=!!c.stabilize

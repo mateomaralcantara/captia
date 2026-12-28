@@ -22,6 +22,8 @@ export default [
       "apps/web/next-env.d.ts",
       "packages/api-client/openapi.json",
       `${WAB}jsQR.js`,
+      // These fragments are checked in their real lexical scope by scripts/lint-studio.mjs.
+      ...["layers", "music", "photos", "speed"].map(name => `tools/captia-local-v2/studio-${name}.js`),
     ],
   },
   // API, paquetes, scripts y pruebas (Node).

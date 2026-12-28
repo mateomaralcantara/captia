@@ -1,4 +1,4 @@
-﻿{
+{
   const panel=document.createElement('dialog')
   panel.id='photos'
   panel.style.cssText='width:min(840px,95vw);background:#111c2a;color:white;border:1px solid #397777;border-radius:14px;padding:22px'
