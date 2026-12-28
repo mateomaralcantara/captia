@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -39,13 +40,23 @@ class SocialDownloadTests(unittest.TestCase):
     def test_command_is_public_video_only(self):
         args = social.command('https://www.youtube.com/watch?v=x', 'ffmpeg', Path('/tmp'), 720)
         for option in ('--ignore-config', '--no-cookies', '--no-cookies-from-browser',
-                       '--no-netrc', '--no-playlist', '--max-filesize'):
+                       '--no-playlist', '--max-filesize'):
             self.assertIn(option, args)
         self.assertIn('height<=720', args[args.index('-f') + 1])
         self.assertEqual(args[-2], '--')
-        self.assertNotIn('--allow-unplayable-formats', args)
+        for option in ('--netrc', '-n', '--no-netrc', '--netrc-cmd', '--netrc-location', '--username', '--password', '--allow-unplayable-formats'):
+            self.assertNotIn(option, args)
         with self.assertRaises(ValueError):
             social.command('https://youtu.be/x', 'ffmpeg', Path('/tmp'), 2160)
+
+    @unittest.skipUnless(social.available(), 'yt-dlp no instalado')
+    def test_real_cli_accepts_arguments_offline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = social.command('https://youtu.be/mock', 'ffmpeg', Path(folder), 720)
+            # Parse the exact options but never send a URL or download anything.
+            result = subprocess.run(args[:-2] + ['--version'], capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.strip())
 
     def test_download_finalizes_only_after_probe(self):
         with tempfile.TemporaryDirectory() as root:

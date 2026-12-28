@@ -80,8 +80,10 @@ def social_url(value):
 def command(url, ffmpeg, folder, height):
     if height not in (360, 480, 720, 1080):
         raise ValueError('Calidad inválida')
+    # netrc authentication is disabled by default; --no-netrc is not a yt-dlp option.
+    # Ignore configuration files so they cannot enable netrc or other credentials.
     return [sys.executable, '-m', 'yt_dlp', '--ignore-config', '--no-plugin-dirs',
-            '--no-cookies', '--no-cookies-from-browser', '--no-netrc', '--no-cache-dir',
+            '--no-cookies', '--no-cookies-from-browser', '--no-cache-dir',
             '--no-playlist', '--playlist-items', '1', '--match-filter', '!is_live',
             '--socket-timeout', '15', '--retries', '2', '--fragment-retries', '2',
             '--max-filesize', str(LIMIT), '--ffmpeg-location', str(ffmpeg),
