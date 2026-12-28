@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 import urllib.request
+import urllib.error
 from pathlib import Path
 
 from captia_studio import num, text, choice, FORMATS
@@ -39,9 +40,13 @@ class Integration(unittest.TestCase):
             headers['Content-Type']='application/json'
             data=json.dumps(data).encode()
         request=urllib.request.Request(BASE+'/api/'+path,data,headers)
-        with urllib.request.urlopen(request,timeout=60) as response:
-            result=json.load(response)
-            return result.get('result',result)
+        try:
+            with urllib.request.urlopen(request,timeout=60) as response:
+                result=json.load(response)
+                return result.get('result',result)
+        except urllib.error.HTTPError as exc:
+            detail=exc.read(4096).decode('utf-8','replace')
+            raise AssertionError(f'{path}: HTTP {exc.code}: {detail}') from exc
 
     def render(self,project):
         job=self.api('studio/export',dict(project,rights=True))
