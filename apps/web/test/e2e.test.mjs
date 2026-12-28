@@ -560,9 +560,16 @@ test("producción conserva las interfaces originales sin exigir organización pa
       const saved=await readFile(await (await downloadPromise).path());
       assert.equal(saved.toString("ascii",0,4),"RIFF");
       assert.equal(saved.readUInt32LE(24),48000);
-      assert.equal(saved.length,lowTone.length);
+      assert.equal(saved.readUInt32LE(4),saved.length-8);
+      assert.equal(saved.toString("ascii",36,40),"data");
+      assert.equal(saved.readUInt32LE(40),saved.length-44);
+      assert.equal((saved.length-44)%2,0);
+      // Browser decoding may resample to the device rate before the 48 kHz render.
+      // Allow a single frame of rounding, not truncation or an invalid WAV.
+      const frames=(saved.length-44)/2;
+      assert.ok(Math.abs(frames-96000)<=1,"Voice Lab preserves the two-second duration within one sample");
       let originalEnergy=0,cleanEnergy=0;
-      for(let i=48000;i<96000;i++){originalEnergy+=lowTone.readInt16LE(44+i*2)**2;cleanEnergy+=saved.readInt16LE(44+i*2)**2;}
+      for(let i=48000;i<Math.min(frames,96000);i++){originalEnergy+=lowTone.readInt16LE(44+i*2)**2;cleanEnergy+=saved.readInt16LE(44+i*2)**2;}
       assert.ok(cleanEnergy<originalEnergy*.2,"Voice Lab attenuates low-frequency energy");
       await page.locator("#vlMastering > summary").click();
       await page.locator("#vlNormalize").check();
