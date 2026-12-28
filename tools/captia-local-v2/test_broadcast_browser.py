@@ -44,7 +44,7 @@ def main():
             else:
                 raise RuntimeError("Servidor no inició")
             with sync_playwright() as pw:
-                chrome = os.environ.get("CHROME") or shutil.which("chromium")
+                chrome = os.environ.get("CHROME")
                 browser = pw.chromium.launch(executable_path=chrome, headless=True,
                     args=["--no-sandbox"] if sys.platform.startswith("linux") else [])
                 page = browser.new_page()
