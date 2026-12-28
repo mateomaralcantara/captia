@@ -378,19 +378,31 @@ test("producción conserva las interfaces originales sin exigir organización pa
       assert.equal(dockResult.screen.w,60);
       assert.equal(dockResult.calls[0][0],"screen");assert.equal(dockResult.calls[1][0],"cam1");
       assert.ok(Math.abs(dockResult.calls[1][3]-dockResult.before[0]*.4)<.01);
-      const virtualResult=await page.evaluate(async()=>{
+      // Exercise the public controls, as the local and cloud pages share this UI.
+      const setPanel=page.locator("#virtualSetPanel");
+      await setPanel.locator("summary").click();
+      const actor=await page.evaluate(()=>{
         const sample=document.createElement("canvas");sample.width=sample.height=20;
         const c=sample.getContext("2d");c.fillStyle="#ff0000";c.fillRect(0,0,20,20);
-        const file=new File([await new Promise(resolve=>sample.toBlob(resolve,"image/png"))],"actor.png",{type:"image/png"});
-        try {
-          await vpRestore({vpCharacter:file},{...vpDefaults,vpSource:"none",vpColor:"#0000ff"});
-          setScene("virtual");draw();
-          const background=[...ctx.getImageData(5,5,1,1).data];
-          const character=[...ctx.getImageData(Math.floor(canvas.width*.9),Math.floor(canvas.height*.75),1,1).data];
-          return {background,character};
-        } finally {await vpRestore({},vpDefaults);setScene("cam1")}
+        return sample.toDataURL("image/png").split(",")[1];
       });
-      assert.ok(virtualResult.background[2]>200&&virtualResult.character[0]>200);
+      await page.locator("#vpSource").selectOption("none");
+      await page.locator("#vpColor").fill("#0000ff");
+      await page.locator("#vpCharacter").setInputFiles({name:"actor.png",mimeType:"image/png",buffer:Buffer.from(actor,"base64")});
+      await page.locator("#vpStatus").filter({hasText:"actor.png listo"}).waitFor();
+      await page.locator("#vpTake").click();
+      await page.locator("#sceneName").filter({hasText:"SET virtual"}).waitFor();
+      await page.waitForFunction(()=>{
+        const canvas=document.getElementById("canvas"),ctx=canvas.getContext("2d");
+        const background=ctx.getImageData(5,5,1,1).data;
+        const character=ctx.getImageData(Math.floor(canvas.width*.9),Math.floor(canvas.height*.75),1,1).data;
+        return background[2]>200&&character[0]>200;
+      });
+      await page.locator("#vpClearCharacter").click();
+      await page.locator("#vpSource").selectOption("cam1");
+      await page.locator("#vpColor").fill("#162c40");
+      await setPanel.locator("summary").click();
+      await page.evaluate(()=>setScene("cam1"));
       // Two independent workspaces; named scenes preserve their own visual state.
       await page.locator("#projectName").fill("Hablando de IA");
       await page.locator("#projectCreate").click();
