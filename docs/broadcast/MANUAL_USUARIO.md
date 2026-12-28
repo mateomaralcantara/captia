@@ -1,0 +1,3 @@
+# Manual de usuario (prueba local)
+Solo en instalación de desarrollo validada. En una terminal separada iniciar un receptor de prueba: ffmpeg -hide_banner -listen 1 -i rtmp://127.0.0.1:1935/live/captia-test -c copy prueba-broadcast.flv
+En Cinema Recorder, activar una escena (Claqueta no requiere cámara), abrir Broadcast Studio, marcar confirmación y pulsar Iniciar prueba RTMP. Esperar EN VIVO (progreso confirmado del codificador). Mantener la pestaña visible. Pulsar Finalizar y esperar FINALIZADO; comprobar archivo del receptor. No es emisión por Internet. Si el puerto está en uso, usar otro puerto en la instancia de desarrollo y receptor. No usar el botón de producción simultáneamente con esta prueba.

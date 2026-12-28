@@ -1,0 +1,33 @@
+name: CAPTIA Broadcast native test
+on:
+  push:
+    branches: ['development/broadcast-engine-1.0']
+  pull_request:
+    paths:
+      - 'tools/captia-local-v2/captia_broadcast.py'
+      - 'tools/captia-local-v2/server.py'
+      - 'tools/captia-local-v2/recorder-pro.html'
+      - 'tools/captia-local-v2/test_broadcast*.py'
+      - '.github/workflows/broadcast-test.yml'
+permissions:
+  contents: read
+jobs:
+  native-rtmp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ensure FFmpeg
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version
+      - run: python -B -m unittest -v test_broadcast
+        working-directory: tools/captia-local-v2
+      - run: python -B test_broadcast_http.py
+        working-directory: tools/captia-local-v2

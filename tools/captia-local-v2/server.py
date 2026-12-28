@@ -17,6 +17,7 @@ import clipper_bridge as CB
 import clip_library as LIBRARY
 from clip_agent_contracts import STAGES as CLIP_AGENT_STAGES
 import captia_recorder as REC
+from captia_broadcast import Broadcast, MAX_CHUNK
 import captia_wab as WAB
 import captia_lab as LAB
 import captia_voice_lab as VOICE_LAB
@@ -48,6 +49,7 @@ DB=DATA/'state.json'; LOCK=threading.RLock(); POOL=ThreadPoolExecutor(max_worker
 TOKEN=secrets.token_urlsafe(32); PORT=int(os.environ.get('CAPTIA_PORT','8766'))
 HOST=f'127.0.0.1:{PORT}'
 FFMPEG=shutil.which('ffmpeg'); FFPROBE=shutil.which('ffprobe'); ADB=shutil.which('adb'); SCRCPY=shutil.which('scrcpy')
+BROADCAST = Broadcast(FFMPEG, int(os.environ.get('CAPTIA_BROADCAST_TEST_PORT', '1935')))
 SCOPES=['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly']
 STATE=json.loads(DB.read_text('utf-8')) if DB.exists() else {'media':[], 'jobs':[], 'posts':[], 'ideas':[], 'events':[]}
 STATE.setdefault('clipper_jobs',[])
@@ -473,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
                     campaign_counts = dict(db.execute("select status, count(*) from campaigns group by status"))
                     review = db.execute("select count(*) from tasks where status = 'review'").fetchone()[0]
                 recorder = RECORDING_ACTIVITY.status()
+                if BROADCAST.status()['state'] in ('conectando','en vivo','finalizando'):
+                    recorder['active'] += 1
                 with self.server.activity_lock:
                     requests = self.server.active_requests
                 self.reply(200, {'clipper': clipper, 'render': render, 'publisher': publisher + legacy_posts,
@@ -530,7 +534,15 @@ class Handler(BaseHTTPRequestHandler):
         if MONSEO.route(self,p,True,DATA,ROOT,PUBLISHER.state,lambda: STATE['media'],CB.ENGINE_LOCK): return
         try:
             if p=='/api/voice-lab/extract': return VOICE_LAB.handle_extract(self,DATA)
-            if p=='/api/wab/start':
+            if p=='/api/broadcast/chunk':
+                n = int(self.headers.get('Content-Length','0'))
+                if not 0 < n <= MAX_CHUNK: raise ValueError('Fragmento WebM demasiado grande')
+                self.connection.settimeout(5)
+                try: data = self.rfile.read(n)
+                finally: self.connection.settimeout(None)
+                if len(data) != n: raise ValueError('Fragmento incompleto')
+                result = BROADCAST.chunk(self.headers.get('X-Broadcast-Session'), int(self.headers.get('X-Broadcast-Sequence','-1')), data)
+            elif p=='/api/wab/start':
                 result=WAB.start()
             elif p=='/api/recorder/import':
                 result=REC.ingest(self,CB.BASE,FFMPEG,FFPROBE,probe,add,uid,now,unquote(self.headers.get('X-Filename','grabacion.webm')),int(self.headers.get('Content-Length','0')))
@@ -587,7 +599,11 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception: path.unlink(missing_ok=True); raise
             else:
                 d=self.body()
-                if p=='/api/recorder/activity': result=RECORDING_ACTIVITY.update(d)
+                if p=='/api/broadcast/status': result=BROADCAST.status()
+                elif p=='/api/broadcast/start': result=BROADCAST.start(d.get('approved'))
+                elif p=='/api/broadcast/stop': result=BROADCAST.stop(d.get('id'))
+                elif p=='/api/broadcast/abort': result=BROADCAST.abort(d.get('id'))
+                elif p=='/api/recorder/activity': result=RECORDING_ACTIVITY.update(d)
                 elif p.startswith('/api/clip-library/'): result=library_action(p.rsplit('/',1)[-1],d)
                 elif p=='/api/lab/run': result=lab_create(d)
                 elif p=='/api/lab/cancel':
