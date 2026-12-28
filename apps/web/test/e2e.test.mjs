@@ -304,6 +304,41 @@ test("producción conserva las interfaces originales sin exigir organización pa
         .map((control) => control.id).filter((id) => !document.getElementById(id));
     }, original);
     assert.deepEqual(missing, [], route);
+    if (route === "clipper-pro") {
+      await page.getByRole("button", {name:"Descargar video de red social", exact:true}).click();
+      const link=page.locator("#linkUrl");
+      assert.equal(await link.evaluate(el=>el.tagName),"TEXTAREA");
+      assert.equal(await page.locator("#linkAuto").isChecked(),false);
+      assert.ok(await link.evaluate(el=>el.getBoundingClientRect().width >= el.closest("form").getBoundingClientRect().width*.9));
+      await page.locator("#linkMode").selectOption("recorded");
+      const example="https://www.youtube.com/watch?v=mock-local-test-only&feature=share";
+      await link.fill(example);
+      assert.equal(await link.inputValue(),example);
+      assert.equal(await page.locator("#linkMode").inputValue(),"social");
+      assert.equal(await page.locator("#linkStart").textContent(),"Descargar video");
+      assert.equal(await page.locator("#linkCaptureOptions").isVisible(),false);
+      await page.locator("#linkAuto").check();
+      assert.equal(await page.locator("#linkProductionRights").isVisible(),true);
+      await page.locator("#linkAuto").uncheck();
+      const result=await page.evaluate(async()=>{
+        const prior=S, originalApi=api;
+        let sent;
+        try{
+          S={...S,health:{...S.health,link_version:"1.0",social_download:true},link_jobs:[]};
+          api=async(path,body)=>{if(path==="/api/link/start"){sent=body;throw Error("Error simulado de descarga")}return originalApi(path,body)};
+          document.getElementById("linkRights").checked=true;
+          linkRender();
+          await document.getElementById("linkForm").onsubmit({preventDefault(){}});
+          return {sent,feedback:document.getElementById("linkFeedback").textContent,hidden:document.getElementById("linkFeedback").hidden,kept:document.getElementById("linkUrl").value};
+        } finally {S=prior;api=originalApi;linkRender()}
+      });
+      assert.equal(result.sent.url,example);
+      assert.equal(result.sent.mode,"social");
+      assert.equal(result.sent.production,null);
+      assert.equal(result.feedback,"Error simulado de descarga");
+      assert.equal(result.hidden,false);
+      assert.equal(result.kept,example);
+    }
     if (route === "recorder-pro") {
       assert.match(response.headers()["content-security-policy"], /connect-src [^;]+http:\/\/127\.0\.0\.1:8768/);
       assert.equal(response.headers()["x-frame-options"], "DENY");

@@ -31,6 +31,33 @@ RESERVE = 2 * 1024**3
 TIME_LIMIT = 1800
 
 
+class DownloadError(ValueError):
+    """A fixed, user-safe error; never contains the source URL or raw extractor output."""
+
+
+def download_reason(log):
+    text = log.lower()
+    if any(x in text for x in ('drm protected', 'drm-protected', 'copyright', 'not available in your country')):
+        return 'La plataforma restringe este video. Importa el archivo oficial si tienes autorización.'
+    if any(x in text for x in ('sign in', 'login required', 'log in', 'private video', 'authentication', 'age-restricted')):
+        return 'Este video requiere acceso o verificación de la plataforma. Usa su descarga oficial.'
+    if any(x in text for x in ('requested format is not available', 'no video formats', 'no suitable formats')):
+        return 'No hay un formato MP4 compatible con la resolución elegida; prueba otra resolución o importa el archivo oficial.'
+    if any(x in text for x in ('http error 429', 'too many requests', 'rate limit')):
+        return 'La plataforma está limitando las solicitudes. Inténtalo más tarde.'
+    if any(x in text for x in ('http error 403', 'http error 401', 'forbidden')):
+        return 'La plataforma rechazó el acceso al video. Usa su descarga oficial.'
+    if any(x in text for x in ('timed out', 'unable to download webpage', 'connection refused', 'network is unreachable', 'getaddrinfo')):
+        return 'No se pudo conectar a la plataforma. Comprueba la conexión y el enlace.'
+    if any(x in text for x in ('unsupported url', 'video unavailable', 'not found', 'http error 404')):
+        return 'El enlace no está disponible o no es compatible con el motor. Importa el archivo oficial.'
+    if any(x in text for x in ('no such option', 'unrecognized arguments', 'no module named')):
+        return 'El motor de descarga no es compatible o no está instalado en el Python de CAPTIA.'
+    if any(x in text for x in ('ffmpeg not found', 'ffprobe not found', 'postprocessing:')):
+        return 'No se pudo preparar el MP4 con FFmpeg. Comprueba su instalación o importa el archivo oficial.'
+    return 'No se pudo descargar el video público. Comprueba enlace, permisos y disponibilidad o importa el archivo oficial.'
+
+
 def available():
     return importlib.util.find_spec('yt_dlp') is not None
 
@@ -87,29 +114,36 @@ def download(url, ffmpeg, folder, final, height, stop, probe, progress):
     """Run one isolated download, verify it and move it to the shared originals folder."""
     with tempfile.TemporaryDirectory(prefix='.social-', dir=folder) as tmp:
         tmp = Path(tmp)
-        p = subprocess.Popen(command(url, ffmpeg, tmp, height), stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=os.name != 'nt',
-                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        log_path = tmp / 'engine.log'
+        with log_path.open('wb') as diagnostics:
+            p = subprocess.Popen(command(url, ffmpeg, tmp, height), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=diagnostics,
+                                 start_new_session=os.name != 'nt',
+                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         start = time.monotonic()
         try:
             while p.poll() is None:
                 if stop.wait(1):
-                    raise ValueError('Descarga cancelada')
+                    raise DownloadError('Descarga cancelada')
                 size = sum(f.stat().st_size for f in tmp.glob('*') if f.is_file())
                 if size > 2 * LIMIT or shutil.disk_usage(folder).free < RESERVE:
-                    raise ValueError('Límite de espacio alcanzado')
+                    raise DownloadError('Límite de espacio alcanzado')
                 if time.monotonic() - start > TIME_LIMIT:
-                    raise ValueError('Tiempo máximo de descarga alcanzado')
+                    raise DownloadError('Tiempo máximo de descarga alcanzado')
                 progress(size)
             if stop.is_set():
-                raise ValueError('Descarga cancelada')
+                raise DownloadError('Descarga cancelada')
             media = tmp / 'video.mp4'
             if p.returncode or not media.is_file() or not 0 < media.stat().st_size <= LIMIT:
-                raise ValueError('No se pudo descargar este video público. Usa su descarga oficial e importa el archivo.')
+                with log_path.open('rb') as log:
+                    log.seek(max(0, log_path.stat().st_size-16384))
+                    reason = download_reason(log.read().decode('utf-8', errors='replace'))
+                if media.is_file() and media.stat().st_size > LIMIT:
+                    reason = 'El video supera el límite de 1,8 GB.'
+                raise DownloadError(reason)
             info = probe(media)
             if stop.is_set():
-                raise ValueError('Descarga cancelada')
+                raise DownloadError('Descarga cancelada')
             if final.exists():
                 raise ValueError('El destino ya existe')
             media.replace(final)

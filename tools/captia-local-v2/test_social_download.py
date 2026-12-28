@@ -23,6 +23,15 @@ class SocialDownloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             source_url('https://youtube.com/watch?v=x')
 
+    def test_safe_diagnostics_do_not_expose_urls(self):
+        secret = 'https://example.test/private?token=SECRET'
+        reason = social.download_reason('ERROR: HTTP Error 403: Forbidden ' + secret)
+        self.assertIn('rechazó', reason)
+        self.assertNotIn(secret, reason)
+        self.assertIn('formato MP4', social.download_reason('Requested format is not available'))
+        self.assertIn('verificación', social.download_reason('Sign in to confirm'))
+        self.assertIn('limitando', social.download_reason('HTTP Error 429'))
+
     def test_command_is_public_video_only(self):
         args = social.command('https://www.youtube.com/watch?v=x', 'ffmpeg', Path('/tmp'), 720)
         for option in ('--ignore-config', '--no-cookies', '--no-cookies-from-browser',

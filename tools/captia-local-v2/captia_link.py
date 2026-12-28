@@ -75,9 +75,10 @@ class LinkCapture:
                     job=self.create({**cfg,'source':j['id']}); self.update(j,clipper_job=job['id'],production_status='queued')
                 except Exception as e: self.update(j,production_status='error',production_error=str(e)[:300])
             self.update(j,status='done',finished=self.now())
-        except Exception:
+        except Exception as exc:
             if not self.lookup('media',j['id']): final.unlink(missing_ok=True)
-            self.update(j,status='error',stage='Descarga cancelada' if self.stop.is_set() else 'Descarga no completada. Comprueba permisos, disponibilidad, espacio y formato MP4; también puedes importar la descarga oficial.',finished=self.now())
+            reason = str(exc) if isinstance(exc,SOCIAL.DownloadError) else 'Descarga no completada. Comprueba permisos, disponibilidad, espacio y formato MP4; también puedes importar la descarga oficial.'
+            self.update(j,status='error',stage='Descarga cancelada' if self.stop.is_set() else reason,finished=self.now())
     def work(self,j,url,cfg):
         folder=self.base/'Videos'; final=folder/(j['id']+'.mkv'); part=folder/(j['id']+'.partial.mkv'); p=None; q=queue.Queue(); stopping=None; reason=''; start=time.monotonic(); last=0
         try:
