@@ -392,12 +392,13 @@ test("producción conserva las interfaces originales sin exigir organización pa
       await page.locator("#vpStatus").filter({hasText:"actor.png listo"}).waitFor();
       await page.locator("#vpTake").click();
       await page.locator("#sceneName").filter({hasText:"SET virtual"}).waitFor();
-      await page.waitForFunction(()=>{
+      await page.locator("#vpStatus").filter({hasText:"SET activo en el monitor de programa"}).waitFor();
+      const pixels=await page.evaluate(()=>{
         const canvas=document.getElementById("canvas"),ctx=canvas.getContext("2d");
-        const background=ctx.getImageData(5,5,1,1).data;
-        const character=ctx.getImageData(Math.floor(canvas.width*.9),Math.floor(canvas.height*.75),1,1).data;
-        return background[2]>200&&character[0]>200;
+        return {background:[...ctx.getImageData(5,5,1,1).data],
+          character:[...ctx.getImageData(Math.floor(canvas.width*.9),Math.floor(canvas.height*.75),1,1).data]};
       });
+      assert.ok(pixels.background[2]>200&&pixels.character[0]>200,JSON.stringify(pixels));
       await page.locator("#vpClearCharacter").click();
       await page.locator("#vpSource").selectOption("cam1");
       await page.locator("#vpColor").fill("#162c40");

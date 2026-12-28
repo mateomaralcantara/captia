@@ -397,10 +397,16 @@ function vpReplace(key,bitmap,file){
     vpImages[key]?.close();vpImages[key]=bitmap;vpFiles[key]=file;
 }
 for(const [key,clear] of [['vpBackground','vpClearBackground'],['vpCharacter','vpClearCharacter']]){
-    $(key).onchange=async()=>{const file=$(key).files[0];if(!file)return;const epoch=++vpEpoch;try{const image=await vpDecode(file);if(epoch!==vpEpoch){image.close();return}vpReplace(key,image,file);vpStatus(file.name+' listo')}catch(e){vpStatus(e.message)}};
-    $(clear).onclick=()=>{++vpEpoch;vpReplace(key,null,null);$(key).value='';vpStatus('Imagen retirada')};
+    $(key).onchange=async()=>{const file=$(key).files[0];if(!file)return;const epoch=++vpEpoch;try{const image=await vpDecode(file);if(epoch!==vpEpoch){image.close();return}vpReplace(key,image,file);if(scene==='virtual')vpRenderNow();vpStatus(file.name+' listo')}catch(e){vpStatus(e.message)}};
+    $(clear).onclick=()=>{++vpEpoch;vpReplace(key,null,null);$(key).value='';if(scene==='virtual')vpRenderNow();vpStatus('Imagen retirada')};
 }
-$('vpTake').onclick=()=>{setScene('virtual');vpStatus('SET activo en el monitor de programa')};
+function vpRenderNow(){
+    if(scene!=='virtual')return;
+    try{draw();vpStatus('SET activo en el monitor de programa')}
+    catch(error){vpStatus('No se pudo componer el SET: '+error.message)}
+}
+$('vpTake').onclick=()=>{setScene('virtual');vpRenderNow()};
+for(const key of vpFields)$(key).addEventListener('input',vpRenderNow);
 function drawVirtualSet(w,h){
     ctx.save();ctx.fillStyle=$('vpColor').value;ctx.fillRect(0,0,w,h);
     const back=vpImages.vpBackground;
